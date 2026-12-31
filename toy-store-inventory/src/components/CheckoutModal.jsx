@@ -1,3 +1,4 @@
+import { requestCheckoutEmail } from '../utils/checkoutEmail';
 import React, { useState, useEffect, useRef } from 'react';
 import { db, layawayRepository, orderRepository, productRepository } from '../services/db';
 import { X, Trash2, CheckCircle, User, Mail, Phone, MapPin, Truck, CreditCard, Copy, AlertCircle, ChevronDown, MessageCircle } from 'lucide-react';
@@ -60,6 +61,15 @@ const CheckoutModal = ({ isOpen, onClose }) => {
   const [_couponError, _setCouponError] = useState('');
   const [_activeCouponsCount, _setActiveCouponsCount] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [emailStatus, setEmailStatus] = useState('pending');
+  const emailRequest = useRef(0);
+
+  const notifyCustomer = async (endpoint, payload) => {
+    const request = ++emailRequest.current;
+    const sent = await requestCheckoutEmail(`${supabaseUrl}/functions/v1/${endpoint}`, supabaseKey, payload);
+    if (request === emailRequest.current) setEmailStatus(sent ? 'sent' : 'unknown');
+  };
+
   const [completedOrderNumber, setCompletedOrderNumber] = useState(null);
   const [completedOrderDetails, setCompletedOrderDetails] = useState(null);
 
@@ -94,6 +104,8 @@ const CheckoutModal = ({ isOpen, onClose }) => {
     initializedForCurrentOpen.current = true;
 
     setOrderComplete(false);
+    emailRequest.current++;
+    setEmailStatus('pending');
     setCompletedOrderNumber(null);
     setCompletedOrderDetails(null);
     setCheckoutError(null);
@@ -340,26 +352,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
 
         const newLayaway = await layawayRepository.create(layawayData, cart);
 
-        const runEdgeFunction = async () => {
-          try {
-            const functionUrl = `${supabaseUrl}/functions/v1/send-layaway-code`;
-            const payload = {
-              layaway_id: newLayaway.id || newLayaway.code
-            };
-
-            await fetch(functionUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${supabaseKey}`
-              },
-              body: JSON.stringify(payload)
-            });
-          } catch (funcErr) {
-            console.warn('Llamada a Edge Function falló (no crítica):', funcErr.message);
-          }
-        };
-        runEdgeFunction();
+        notifyCustomer('send-layaway-code', { layaway_id: newLayaway.id || newLayaway.code });
 
         const layawaySubtotal = calculateCartSubtotal(cart);
         setCompletedOrderNumber(newLayaway.code);
@@ -445,37 +438,16 @@ const CheckoutModal = ({ isOpen, onClose }) => {
           }
 
           // Enviar correo de confirmación y CAPI en segundo plano de manera no bloqueante
-          const runOrderEmailEdgeFunction = async () => {
-            try {
-              let metaCapiData = null;
-              try {
-                metaCapiData = {
-                  event_id: finalId,
-                  ...getMetaCookies()
-                };
-              } catch {
-                // Seguro
-              }
-
-              const functionUrl = `${supabaseUrl}/functions/v1/send-order-confirmation`;
-              const payload = {
-                order_id: newOrder.id || finalId,
-                meta_capi: metaCapiData
-              };
-
-              await fetch(functionUrl, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${supabaseKey}`
-                },
-                body: JSON.stringify(payload)
-              });
-            } catch (funcErr) {
-              console.warn('Llamada a Edge Function send-order-confirmation falló (no crítica):', funcErr.message);
-            }
-          };
-          runOrderEmailEdgeFunction();
+          let metaCapiData = null;
+          try {
+            metaCapiData = { event_id: finalId, ...getMetaCookies() };
+          } catch {
+            // El seguimiento es opcional.
+          }
+          notifyCustomer('send-order-confirmation', {
+            order_id: newOrder.id || finalId,
+            meta_capi: metaCapiData
+          });
 
           // Tracking estándar Purchase en Meta Pixel (Client-Side con deduplicación por finalId)
           try {
@@ -677,11 +649,14 @@ const CheckoutModal = ({ isOpen, onClose }) => {
                 )}
               </div>
 
-              <p>
-                {isLayawayMode
-                  ? 'Hemos enviado un correo electrónico con los detalles y el enlace directo para tus invitados.'
-                  : 'Hemos enviado un correo electrónico con la confirmación y comenzaremos a procesar tu pedido pronto.'
-                }
+              <p role="status">
+                {emailStatus === 'pending' && 'Estamos enviando el correo de confirmación…'}
+                {emailStatus === 'sent' && (completedOrderDetails?.isLayaway
+                  ? 'Enviamos a tu correo los detalles y el enlace para tus invitados.'
+                  : 'Enviamos la confirmación a tu correo.')}
+                {emailStatus === 'unknown' && (completedOrderDetails?.isLayaway
+                  ? 'Tu apartado está registrado. No pudimos confirmar el envío del correo. Guarda tu código.'
+                  : 'Tu pedido está registrado. No pudimos confirmar el envío del correo. Guarda tu número de pedido.')}
               </p>
               <button type="button" className="confirm-order-btn" style={{ maxWidth: '200px', marginTop: '10px' }} onClick={onClose}>Cerrar</button>
             </div>

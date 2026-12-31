@@ -192,15 +192,16 @@ serve(async (req) => {
     // 5. Idempotencia y Rate Limiting
     const { data: existingEvent } = await supabaseAdmin
       .from('email_events')
-      .select('id, created_at')
+      .select('status, resend_id')
       .eq('event_type', 'layaway_code')
       .eq('reference_id', String(officialLayaway.id))
       .maybeSingle();
 
-    if (existingEvent || officialLayaway.code_email_sent_at) {
+    if (existingEvent?.status === 'sent' || officialLayaway.code_email_sent_at) {
       console.log(`[Send Layaway Email] SKIPPED (Idempotente): Correo de apartado ya enviado para código ${officialLayaway.code}`);
       return new Response(JSON.stringify({ 
         success: true, 
+        email_sent: existingEvent?.status === 'sent' && Boolean(existingEvent.resend_id),
         message: 'Skipped: El correo del código de apartado ya fue enviado previamente.',
         code: officialLayaway.code 
       }), {
@@ -240,7 +241,7 @@ serve(async (req) => {
     // 7. Consultar ítems oficiales del apartado
     const { data: layawayItems, error: itemsErr } = await supabaseAdmin
       .from('layaway_items')
-      .select('quantity_reserved, products(name, "imageUrl", image_url, "sellingPrice", "discountPrice")')
+      .select('quantity_reserved, products(name, "imageUrl")')
       .eq('layaway_id', officialLayaway.id);
 
     if (itemsErr) {
@@ -265,7 +266,7 @@ serve(async (req) => {
     const itemsHtml = safeItems.map((item: any) => {
       const prodName = escapeHtml(item.products?.name || 'Producto');
       const qty = Math.floor(Number(item.quantity_reserved) || 1);
-      const rawImg = item.products?.image_url || item.products?.imageUrl || null;
+      const rawImg = item.products?.imageUrl || null;
       const prodImg = getSafeImageUrl(rawImg, 'https://joababyshophn.com/email-product-placeholder.png');
 
       return `
@@ -400,32 +401,35 @@ serve(async (req) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Idempotency-Key': `layaway-code/${officialLayaway.id}`,
           'Authorization': `Bearer ${RESEND_API_KEY}`,
         },
         body: JSON.stringify(resendPayload),
       });
 
       const mailData = await mailRes.json();
-      if (!mailRes.ok) {
+      if (!mailRes.ok || typeof mailData?.id !== 'string' || !mailData.id.trim()) {
         console.error(`[Send Layaway Email] Falló el envío vía Resend (${mailRes.status})`);
         throw new Error('No se pudo enviar el correo del código a través del servicio de correo.');
       }
       resendId = mailData.id || null;
     } else {
-      console.warn('[Send Layaway Email] AVISO: RESEND_API_KEY no configurada en el entorno.');
+      return new Response(JSON.stringify({ success: false, email_sent: false }), {
+        status: 503, headers: { ...cors, 'Content-Type': 'application/json' }
+      });
     }
 
     // 10. Registrar evento de idempotencia y actualizar DB
     await supabaseAdmin
       .from('email_events')
-      .insert({
+      .upsert({
         event_type: 'layaway_code',
         reference_id: String(officialLayaway.id),
         recipient_email_hash: maskEmail(customerEmail),
         resend_id: resendId,
         status: 'sent',
         metadata: { code }
-      });
+      }, { onConflict: 'event_type,reference_id' });
 
     await supabaseAdmin
       .from('layaways')
@@ -434,6 +438,7 @@ serve(async (req) => {
 
     return new Response(JSON.stringify({ 
       success: true, 
+      email_sent: true,
       message: 'Correo del código de apartado enviado exitosamente.',
       code 
     }), {
