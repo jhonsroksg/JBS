@@ -6,12 +6,30 @@ import { OrderTabs } from '../components/orders/OrderTabs';
 import { OrderFilters } from '../components/orders/OrderFilters';
 import './Products.css';
 
+const systemStatuses = ['Pendiente', 'Enviado', 'Completado', 'Cancelado'];
+
+function StatusOptions({ current, statuses }) {
+  const choices = new Set(systemStatuses);
+  for (const { name } of statuses) {
+    if (name?.trim() && name === name.trim() &&
+        !systemStatuses.some(status => status.toLowerCase() === name.toLowerCase())) {
+      choices.add(name);
+    }
+  }
+  return <>
+    {current && !choices.has(current) && <option disabled value={current}>{current} (histórico)</option>}
+    {[...choices].filter(name => current !== 'Cancelado' || ['Cancelado', 'Pendiente'].includes(name))
+      .map(name => <option key={name} value={name}>{name}</option>)}
+  </>;
+}
+
 const Orders = () => {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [deliveryMethods, setDeliveryMethods] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [orderStatuses, setOrderStatuses] = useState([]);
+  const [logistics, setLogistics] = useState(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -124,6 +142,7 @@ const Orders = () => {
   }
 
   const openModal = (order, editMode = false) => {
+    setLogistics(null);
     setSelectedOrder(order);
     setEditedOrder({ ...order, items: order.items ? [...order.items] : [] });
     setIsEditing(editMode);
@@ -132,6 +151,8 @@ const Orders = () => {
   };
 
   const closeModal = () => {
+    if (savingOrder || (logistics && !confirm('¿Descartar los cambios de logística sin guardar?'))) return;
+    setLogistics(null);
     setIsModalOpen(false);
     setSelectedOrder(null);
     setEditedOrder(null);
@@ -283,6 +304,7 @@ const Orders = () => {
       if (latest) {
         setSelectedOrder(current => current?.id === latest.id ? latest : current);
         if (latest.inventory_revision !== order.inventory_revision) {
+          setLogistics(null);
           setIsEditing(false);
           closeShippingModal();
         }
@@ -334,33 +356,20 @@ const Orders = () => {
 
   const handleCancelOrder = order => persistOrder(order, { status: 'Cancelado' });
 
-  const handleSoftDelete = async (order) => {
-    // REGLA: No se puede eliminar sin antes haber sido Cancelado
-    if (order.status !== 'Cancelado') {
-      alert('⚠️ Para eliminar un pedido del historial, primero debes marcarlo como "Cancelado" para retornar los artículos al inventario.');
-      return;
-    }
-
-    if (confirm('¿Mover este pedido cancelado a la papelera?')) {
-      try {
-        await db.update('orders', order.id, { isDeleted: true });
-        await loadData();
-      } catch (err) {
-        console.error('Error al mover a papelera:', err);
-        alert('Hubo un error al procesar la eliminación. Reintentando...');
-      }
-    }
-  };
-
-  const handleHardDelete = async (id) => {
-    if (confirm('¿Eliminar este registro permanentemente? Esta acción NO se puede deshacer.')) {
-      try {
-        await db.delete('orders', id);
-        await loadData();
-      } catch (err) {
-        console.error('Error al eliminar permanentemente:', err);
-        alert('No se pudo borrar el registro permanentemente. Verifica tu conexión.');
-      }
+  const changeTrash = async (order, action) => {
+    if (savingOrder || order.status !== 'Cancelado') return;
+    const message = action === 'archive'
+      ? '¿Mover este pedido cancelado a la papelera?'
+      : '¿Eliminar este registro permanentemente? Esta acción no se puede deshacer.';
+    if (!confirm(message)) return;
+    setSavingOrder(true);
+    try {
+      await orderRepository.trashAtomic(order, action);
+    } catch (err) {
+      alert(err.code === 'P0001' ? err.message : 'No se pudo confirmar la operación. Revisa la lista.');
+    } finally {
+      await loadData();
+      setSavingOrder(false);
     }
   };
 
@@ -497,16 +506,8 @@ const Orders = () => {
     boxSizing: 'border-box'
   };
 
-  const handleFieldChange = async (id, field, value) => {
-    // Optimistic Update
-    setOrders(prev => prev.map(o => o.id === id ? { ...o, [field]: value } : o));
-    try {
-      await db.update('orders', id, { [field]: value });
-      loadData();
-    } catch {
-      alert('Error al actualizar campo. Reintentando sincronizar...');
-      await loadData();
-    }
+  const saveLogistics = async () => {
+    if (logistics && await persistOrder(selectedOrder, logistics)) setLogistics(null);
   };
 
   const generatePDF = async (order) => {
@@ -998,17 +999,17 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                         <button className="btn-icon" title="Editar" onClick={() => openModal(order, true)}><Edit size={20} strokeWidth={2.5} /></button>
                         <button className="btn-icon" title="PDF" onClick={() => generatePDF(order)}><Download size={20} strokeWidth={2.5} /></button>
                         <button className="btn-icon" title="WhatsApp" onClick={() => sendWhatsApp(order)}><Send size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Mover a papelera" onClick={() => handleSoftDelete(order)}><Trash2 size={20} strokeWidth={2.5} /></button>
+                        {order.status === 'Cancelado' && <button className="btn-icon danger" title="Mover a papelera" disabled={savingOrder} onClick={() => changeTrash(order, 'archive')}><Trash2 size={20} strokeWidth={2.5} /></button>}
                       </>
                     ) : activeTab === 'cancelled' ? (
                       <>
                         <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Mover a papelera" onClick={() => handleSoftDelete(order)}><Trash2 size={20} strokeWidth={2.5} /></button>
+                        <button className="btn-icon danger" title="Mover a papelera" disabled={savingOrder} onClick={() => changeTrash(order, 'archive')}><Trash2 size={20} strokeWidth={2.5} /></button>
                       </>
                     ) : (
                       <>
                         <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Eliminar permanentemente" onClick={() => handleHardDelete(order.id)}><Trash2 size={20} strokeWidth={2.5} /></button>
+                        <button className="btn-icon danger" title="Eliminar permanentemente" disabled={savingOrder || order.status !== 'Cancelado'} onClick={() => changeTrash(order, 'purge')}><Trash2 size={20} strokeWidth={2.5} /></button>
                       </>
                     )}
                   </td>
@@ -1104,16 +1105,7 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                   onChange={(e) => setShippingOrder({ ...shippingOrder, status: e.target.value })}
                   style={inputStyle}
                 >
-                  {orderStatuses.length > 0 ? (
-                    orderStatuses.map(s => <option key={s.id} value={s.name}>{s.name}</option>)
-                  ) : (
-                    <>
-                      <option value="Pendiente">Pendiente</option>
-                      <option value="Enviado">Enviado</option>
-                      <option value="Completado">Completado</option>
-                      <option value="Cancelado">Cancelado</option>
-                    </>
-                  )}
+                  <StatusOptions current={orders.find(o => o.id === shippingOrder.id)?.status} statuses={orderStatuses} />
                 </select>
               </div>
               
@@ -1403,12 +1395,9 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                         }
                       }}
                       style={{...inputStyle, fontWeight: 'bold', fontSize: '1.05rem', background: 'rgba(0,0,0,0.3)'}}
-                      disabled={savingOrder || selectedOrder.isDeleted}
+                      disabled={savingOrder || selectedOrder.isDeleted || Boolean(logistics)}
                     >
-                      <option value="Pendiente">Pendiente</option>
-                      <option value="Enviado">Enviado</option>
-                      <option value="Completado">Completado</option>
-                      <option value="Cancelado">Cancelado</option>
+                      <StatusOptions current={selectedOrder.status} statuses={orderStatuses} />
                     </select>
                   </div>
                   
@@ -1420,16 +1409,15 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                           type="text"
                           style={inputStyle}
                           placeholder="Ej. CAEX, DHL, Rápidos..."
-                          value={(isEditing ? editedOrder.shippingCompany : selectedOrder.shippingCompany) || ''}
+                          value={(isEditing ? editedOrder.shippingCompany : logistics?.shippingCompany ?? selectedOrder.shippingCompany) || ''}
                           onChange={(e) => {
                             if (isEditing) {
                               setEditedOrder({...editedOrder, shippingCompany: e.target.value});
                             } else {
-                              handleFieldChange(selectedOrder.id, 'shippingCompany', e.target.value);
-                              setSelectedOrder({...selectedOrder, shippingCompany: e.target.value});
+                              setLogistics({ ...logistics, shippingCompany: e.target.value });
                             }
                           }}
-                          disabled={selectedOrder.isDeleted && !isEditing}
+                          disabled={savingOrder || selectedOrder.isDeleted}
                         />
                       </div>
                       <div>
@@ -1438,19 +1426,24 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                           type="text"
                           style={inputStyle}
                           placeholder="Ej. TRK-12345678"
-                          value={(isEditing ? editedOrder.trackingNumber : selectedOrder.trackingNumber) || ''}
+                          value={(isEditing ? editedOrder.trackingNumber : logistics?.trackingNumber ?? selectedOrder.trackingNumber) || ''}
                           onChange={(e) => {
                             if (isEditing) {
                               setEditedOrder({...editedOrder, trackingNumber: e.target.value});
                             } else {
-                              handleFieldChange(selectedOrder.id, 'trackingNumber', e.target.value);
-                              setSelectedOrder({...selectedOrder, trackingNumber: e.target.value});
+                              setLogistics({ ...logistics, trackingNumber: e.target.value });
                             }
                           }}
-                          disabled={selectedOrder.isDeleted && !isEditing}
+                          disabled={savingOrder || selectedOrder.isDeleted}
                         />
                       </div>
                     </div>
+                    {!isEditing && logistics && (
+                      <div>
+                        <button className="btn-primary" disabled={savingOrder} onClick={saveLogistics}>Guardar logística</button>
+                        <button className="btn-secondary" disabled={savingOrder} onClick={() => setLogistics(null)}>Descartar</button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1469,7 +1462,7 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                 <>
                   <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeModal}>Cerrar Detalles</button>
                   {!selectedOrder.isDeleted && (
-                      <button className="btn-secondary" style={{ padding: '14px 24px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={() => openModal(selectedOrder, true)}>
+                      <button className="btn-secondary" style={{ padding: '14px 24px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder || Boolean(logistics)} onClick={() => openModal(selectedOrder, true)}>
                         <Edit size={20} style={{marginRight: '8px'}} /> Editar Factura
                       </button>
                   )}

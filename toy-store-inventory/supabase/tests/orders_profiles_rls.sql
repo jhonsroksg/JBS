@@ -51,11 +51,29 @@ BEGIN
     IF (EXISTS (SELECT FROM public.orders WHERE id=fixture_order)) <> can_manage THEN
       RAISE EXCEPTION 'Lectura incorrecta de pedidos para %',actor.staff_role;
     END IF;
-    UPDATE public.orders SET status=status WHERE id=fixture_order;
-    GET DIAGNOSTICS affected = ROW_COUNT;
-    IF affected <> can_manage::integer THEN
-      RAISE EXCEPTION 'Edición incorrecta de pedidos para %',actor.staff_role;
-    END IF;
+    BEGIN
+      UPDATE public.orders SET status=status WHERE id=fixture_order;
+      RAISE EXCEPTION 'UPDATE directo permitido para %',actor.staff_role;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+      DELETE FROM public.orders WHERE id=fixture_order;
+      RAISE EXCEPTION 'DELETE directo permitido para %',actor.staff_role;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+      PERFORM public.trash_order_atomic(fixture_order, NULL, 'archive');
+      RAISE EXCEPTION 'Se aceptó una revisión nula';
+    EXCEPTION
+      WHEN insufficient_privilege THEN IF can_manage THEN RAISE; END IF;
+      WHEN raise_exception THEN
+        IF NOT can_manage OR SQLERRM NOT LIKE 'El pedido cambió%' THEN RAISE; END IF;
+    END;
+    BEGIN
+      INSERT INTO public.order_statuses(name) VALUES ('QA-' || own_id::text);
+      IF NOT elevated THEN RAISE EXCEPTION 'Gestión de estados sin MFA administrativo'; END IF;
+    EXCEPTION WHEN insufficient_privilege THEN IF elevated THEN RAISE; END IF;
+    END;
     IF NOT EXISTS (SELECT FROM public.profiles WHERE id=own_id)
        OR (EXISTS (SELECT FROM public.profiles WHERE id<>own_id)) <> elevated THEN
       RAISE EXCEPTION 'Lectura incorrecta de perfiles para %',actor.staff_role;

@@ -12,6 +12,7 @@ DECLARE
   changed jsonb;
   stale integer;
   amount integer;
+  invalid_status text;
 BEGIN
   IF EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.orders'::regclass
              AND tgname='send-order-confirmation') THEN
@@ -58,6 +59,58 @@ BEGIN
   IF amount IS DISTINCT FROM 7 OR (SELECT stock FROM public.products WHERE id=b)<>1
      OR (SELECT inventory_revision FROM public.orders WHERE id=o.id)<>o.inventory_revision
     THEN RAISE EXCEPTION 'Cambios parciales'; END IF;
+  INSERT INTO public.order_statuses(name) VALUES(payment);
+  SET LOCAL ROLE authenticated;
+  o := public.update_order_atomic(o.id,o.inventory_revision,jsonb_build_object('status',payment));
+  BEGIN
+    PERFORM public.trash_order_atomic(o.id,o.inventory_revision,'archive');
+    RAISE EXCEPTION 'Se archivó un pedido activo';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'Solo se pueden eliminar%' THEN RAISE; END IF;
+  END;
+  FOREACH invalid_status IN ARRAY ARRAY['QA-desconocido','cancelado','Cancelado ','',NULL] LOOP
+    BEGIN
+      PERFORM public.update_order_atomic(o.id,o.inventory_revision,jsonb_build_object(
+        'status',invalid_status,'items',jsonb_build_array(jsonb_build_object('id',a,'quantity',4))));
+      RAISE EXCEPTION 'Se aceptó un estado incorrecto';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM NOT LIKE 'Estado%' AND SQLERRM NOT LIKE 'Usa el nombre%' THEN RAISE; END IF;
+    END;
+  END LOOP;
+  RESET ROLE;
+  IF (SELECT stock FROM public.products WHERE id=a)<>7 OR
+     (SELECT status FROM public.orders WHERE id=o.id) IS DISTINCT FROM payment THEN
+    RAISE EXCEPTION 'El rechazo alteró el pedido o el saldo';
+  END IF;
+  SET LOCAL ROLE authenticated;
+  o := public.update_order_atomic(o.id,o.inventory_revision,'{"status":"Cancelado"}');
+  o := public.update_order_atomic(o.id,o.inventory_revision,'{"status":"Cancelado"}');
+  BEGIN
+    PERFORM public.update_order_atomic(o.id,o.inventory_revision,'{"status":"Enviado"}');
+    RAISE EXCEPTION 'Se omitió la reactivación';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'Reactiva el pedido%' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM public.trash_order_atomic(o.id,o.inventory_revision,'purge');
+    RAISE EXCEPTION 'Se omitió la papelera';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'Operación de papelera%' THEN RAISE; END IF;
+  END;
+  PERFORM public.trash_order_atomic(o.id,o.inventory_revision,'archive');
+  BEGIN
+    PERFORM public.trash_order_atomic(o.id,o.inventory_revision,'purge');
+    RAISE EXCEPTION 'Se aceptó una versión anterior al archivo';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'El pedido cambió%' THEN RAISE; END IF;
+  END;
+  PERFORM public.trash_order_atomic(o.id,o.inventory_revision+1,'purge');
+  RESET ROLE;
+  IF EXISTS (SELECT FROM public.orders WHERE id=o.id) OR
+     (SELECT stock FROM public.products WHERE id=a)<>10 THEN
+    RAISE EXCEPTION 'Borrado o devolución de inventario incorrectos';
+  END IF;
+  RAISE NOTICE 'OK estados, logística de cancelación y papelera';
   RAISE NOTICE 'OK edición, cancelación, conflicto, reactivación y reversión';
 END $test$;
 ROLLBACK;
