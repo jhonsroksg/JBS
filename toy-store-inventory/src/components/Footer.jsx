@@ -2,8 +2,6 @@ import React from 'react';
 import { Globe, MessageCircle, Instagram } from 'lucide-react';
 import { normalizeWhatsApp, normalizeInstagram } from '../utils/footerData';
 
-export { normalizeWhatsApp, normalizeInstagram };
-
 /**
  * Footer minimalista de 3 líneas exactas.
  * Consume storeInfo configurable desde la administración y aplica la paleta oficial:
