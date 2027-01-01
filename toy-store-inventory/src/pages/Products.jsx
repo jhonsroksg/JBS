@@ -7,6 +7,7 @@ import { Plus, Search, X, Download, Upload, AlertTriangle } from 'lucide-react';
 import './Products.css';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useToast } from '../hooks/useToast';
+import { buildProductsWorkbook } from '../utils/reportExporters';
 
 const ProductsTable = React.lazy(() => import('../components/ProductsTable'));
 
@@ -450,27 +451,18 @@ const Products = () => {
   };
 
   const handleExportExcel = async () => {
+    if (filteredProducts.length === 0) {
+      showToast('No hay productos que coincidan con los filtros vigentes para exportar.', 'error');
+      return;
+    }
     setIsExportingExcel(true);
     try {
       const XLSX = await import('xlsx');
-      const data = products.map(p => ({
-        'SKU': p.sku || '',
-        'Nombre': p.name || '',
-        'Categoría': getCategoryName(p.categoryId),
-        'Marca': p.brand || '',
-        'Descripción': p.description || '',
-        'Rango de Edad': p.ageRange || '',
-        'Precio Costo': Number(p.costPrice) || 0,
-        'Precio Venta': Number(p.sellingPrice) || 0,
-        'Precio Oferta': p.discountPrice ? Number(p.discountPrice) : '',
-        'Stock': Number(p.stock) || 0,
-        'Stock Mínimo': Number(p.minStock) || 0,
-      }));
-      const worksheet = XLSX.utils.json_to_sheet(data);
-      worksheet['!cols'] = [{ wch: 12 }, { wch: 35 }, { wch: 20 }, { wch: 18 }, { wch: 40 }, { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 8 }, { wch: 14 }];
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Productos');
-      XLSX.writeFile(workbook, `Catalogo_Productos_${new Date().toISOString().split('T')[0]}.xlsx`);
+      const { workbook, filename } = buildProductsWorkbook(XLSX, filteredProducts, {
+        getCategoryName,
+        includeCost: true,
+      });
+      XLSX.writeFile(workbook, filename);
       showToast('Catálogo de productos exportado exitosamente', 'success');
     } catch (err) {
       console.error('Error exportando Excel:', err);
