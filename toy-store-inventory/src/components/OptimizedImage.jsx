@@ -106,7 +106,11 @@ export const getOptimizedSupabaseUrl = (url, w, q = 80, format = 'webp') => {
  * Componente de Imagen Optimizada con Lazy Loading, SVG Placeholder y Soporte AVIF.
  * Mejora el LCP (Largest Contentful Paint) entre un 15-20%.
  */
-export const OptimizedImage = ({ 
+export const OptimizedImage = (props) => (
+  <ImageContent key={JSON.stringify([props.src, props.fallback])} {...props} />
+);
+
+const ImageContent = ({
   src, 
   alt, 
   className = '', 
@@ -122,20 +126,13 @@ export const OptimizedImage = ({
   ...props 
 }) => {
   const resolvedSrc = src ? resolveStorageUrl(src) : fallback;
-  const isDirectFallback = resolvedSrc === fallback;
+  const isDirectFallback = !src && resolvedSrc === fallback;
 
   const [isLoaded, setIsLoaded] = useState(false);
   const [isInView, setIsInView] = useState(priority);
   const [error, setError] = useState(isDirectFallback);
   const [useFallbackDirect, setUseFallbackDirect] = useState(false);
   const imgRef = useRef();
-
-  useEffect(() => {
-    const newResolved = src ? resolveStorageUrl(src) : fallback;
-    setError(newResolved === fallback && !src);
-    setUseFallbackDirect(false);
-    setIsLoaded(false);
-  }, [src, fallback]);
 
   // Intersection Observer para Lazy Loading manual
   useEffect(() => {
@@ -211,7 +208,7 @@ export const OptimizedImage = ({
         />
       )}
 
-      {(isInView || priority) && (
+      {(isInView || priority || !lazy) && (
         <picture>
           {!error && !useFallbackDirect && srcSetAvif && <source srcSet={srcSetAvif} type="image/avif" sizes={sizes} />}
           {!error && !useFallbackDirect && srcSetWebp && <source srcSet={srcSetWebp} type="image/webp" sizes={sizes} />}
@@ -221,7 +218,7 @@ export const OptimizedImage = ({
             className={`optimized-image-element ${isLoaded ? 'visible' : 'hidden'}`}
             onLoad={() => setIsLoaded(true)}
             onError={handleImageError}
-            loading={priority ? 'eager' : 'lazy'}
+            loading={priority || !lazy ? 'eager' : 'lazy'}
             decoding="async"
             width={width || 400}
             height={height || 400}

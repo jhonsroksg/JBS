@@ -509,8 +509,10 @@ const Settings = () => {
 
   // Main Sections CRUD
   const handleSectionImageUpload = async (e, isEditing = false) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file || uploadingSectionImage) return;
+    input.value = '';
 
     const validation = validateStorageFile(file);
     if (!validation.valid) {
@@ -520,30 +522,17 @@ const Settings = () => {
 
     setUploadingSectionImage(true);
     try {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        try {
-          const resized = await resizeHeroImage(event.target.result);
-          // Convert dataURL to Blob
-          const response = await fetch(resized);
-          const blob = await response.blob();
-          const fileName = `sections/${Date.now()}.jpg`;
-          const publicUrl = await db.uploadFile('product-images', fileName, blob);
-          if (isEditing) {
-            setEditingSectionImage(publicUrl);
-          } else {
-            setNewSectionImage(publicUrl);
-          }
-        } catch (err) {
-          alert('Error al subir la imagen de sección.');
-          console.error(err);
-        } finally {
-          setUploadingSectionImage(false);
-        }
-      };
-      reader.readAsDataURL(file);
+      const blob = await resizeHeroImageToBlob(file);
+      const fileName = `sections/${crypto.randomUUID()}.jpg`;
+      const publicUrl = await db.uploadFile('product-images', fileName, blob);
+      if (isEditing) {
+        setEditingSectionImage(publicUrl);
+      } else {
+        setNewSectionImage(publicUrl);
+      }
     } catch {
-      alert('Error al procesar la imagen.');
+      showToast('Error al procesar o subir la imagen de sección. Intenta de nuevo.', 'error');
+    } finally {
       setUploadingSectionImage(false);
     }
   };
@@ -1196,14 +1185,14 @@ const Settings = () => {
 
       {/* Secciones Tab */}
       {activeTab === 'secciones' && (
-        <div className="glass-panel" style={{ padding: '30px' }}>
+        <div className="glass-panel" style={{ padding: 'clamp(12px, calc(25vw - 68px), 30px)' }}>
           <h2 style={{ fontSize: '1.4rem', marginBottom: '20px', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>Configuración de Secciones Principales</h2>
           <p style={{ color: 'var(--text-secondary)', marginBottom: '24px', fontSize: '0.9rem' }}>
             Gestiona las secciones que aparecen en el carrusel de la página principal (MAMÁ, PAPÁ, etc.).
           </p>
           
           <form onSubmit={handleAddSection} style={{ display: 'flex', gap: '12px', marginBottom: '30px', flexWrap: 'wrap', background: 'var(--bg-tertiary)', padding: '20px', borderRadius: '16px' }}>
-            <div style={{ flex: 1, minWidth: '200px' }}>
+            <div style={{ flex: 1, minWidth: 'min(200px, 100%)' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '6px' }}>Nombre de Sección</label>
               <input type="text" placeholder="EJ. RECIÉN NACIDO" value={newSectionName} onChange={e => setNewSectionName(e.target.value)} style={inputStyle} />
             </div>
@@ -1219,7 +1208,7 @@ const Settings = () => {
             </div>
             {/* Hero Image, Title, Subtitle */}
             <div style={{ width: '100%', display: 'flex', gap: '12px', flexWrap: 'wrap', borderTop: '1px solid var(--border-color)', paddingTop: '16px', marginTop: '4px' }}>
-              <div style={{ width: '200px' }}>
+              <div style={{ width: 'min(200px, 100%)' }}>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '6px' }}>Imagen del Hero</label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   {newSectionImage && (
@@ -1228,15 +1217,15 @@ const Settings = () => {
                   <label style={{ ...inputStyle, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', gap: '6px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
                     <Upload size={16} />
                     {uploadingSectionImage ? 'Subiendo...' : 'Imagen'}
-                    <input type="file" accept="image/*" onChange={(e) => handleSectionImageUpload(e, false)} style={{ display: 'none' }} />
+                    <input type="file" accept="image/*" disabled={uploadingSectionImage} onChange={(e) => handleSectionImageUpload(e, false)} style={{ display: 'none' }} />
                   </label>
                 </div>
               </div>
-              <div style={{ flex: 1, minWidth: '180px' }}>
+              <div style={{ flex: 1, minWidth: 'min(180px, 100%)' }}>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '6px' }}>Título del Hero</label>
                 <input type="text" placeholder="Ej. Mamá Joa" value={newSectionTitle} onChange={e => setNewSectionTitle(e.target.value)} style={inputStyle} />
               </div>
-              <div style={{ flex: 1, minWidth: '180px' }}>
+              <div style={{ flex: 1, minWidth: 'min(180px, 100%)' }}>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '6px' }}>Subtítulo del Hero</label>
                 <input type="text" placeholder="Ej. Todo lo que mamá necesita en un solo lugar" value={newSectionSubtitle} onChange={e => setNewSectionSubtitle(e.target.value)} style={inputStyle} />
               </div>
@@ -1246,10 +1235,10 @@ const Settings = () => {
             </div>
           </form>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: '16px' }}>
             {mainSections.map(s => (
               <div key={s.id} style={{ 
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', 
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: '10px',
                 padding: '16px', background: 'var(--bg-tertiary)', borderRadius: '16px',
                 borderLeft: `6px solid ${s.color}`,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.03)'
@@ -1258,7 +1247,7 @@ const Settings = () => {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
                     <input type="text" value={editingSectionName} onChange={e => setEditingSectionName(e.target.value)} style={inputStyle} placeholder="Nombre" />
                     <div style={{ display: 'flex', gap: '8px' }}>
-                      <select value={editingSectionIcon} onChange={e => setEditingSectionIcon(e.target.value)} style={{ ...inputStyle, flex: 1 }}>
+                      <select value={editingSectionIcon} onChange={e => setEditingSectionIcon(e.target.value)} style={{ ...inputStyle, flex: 1, minWidth: 0 }}>
                         {availableIcons.map(icon => <option key={icon} value={icon}>{icon}</option>)}
                       </select>
                       <input type="color" value={editingSectionColor} onChange={e => setEditingSectionColor(e.target.value)} style={{ ...inputStyle, width: '60px', padding: '2px' }} />
@@ -1270,7 +1259,7 @@ const Settings = () => {
                       <label style={{ ...inputStyle, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', gap: '4px', fontSize: '0.8rem', color: 'var(--text-secondary)', flex: 1 }}>
                         <Upload size={14} />
                         {uploadingSectionImage ? 'Subiendo...' : 'Imagen Hero'}
-                        <input type="file" accept="image/*" onChange={(e) => handleSectionImageUpload(e, true)} style={{ display: 'none' }} />
+                        <input type="file" accept="image/*" disabled={uploadingSectionImage} onChange={(e) => handleSectionImageUpload(e, true)} style={{ display: 'none' }} />
                       </label>
                     </div>
                     <input type="text" value={editingSectionTitle} onChange={e => setEditingSectionTitle(e.target.value)} style={inputStyle} placeholder="Título del Hero" />
@@ -1282,7 +1271,7 @@ const Settings = () => {
                   </div>
                 ) : (
                   <>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px', minWidth: 0, overflowWrap: 'anywhere' }}>
                       <div style={{ 
                         width: '44px', height: '44px', borderRadius: '10px', 
                         background: `${s.color}15`, color: s.color,

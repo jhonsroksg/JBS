@@ -139,7 +139,7 @@ describe('Suite de Pruebas: Filtro de Precio Robusto para JOA Baby Shop', () => 
       const catalogMax = computeCatalogMaxPrice(catalogData); // 3500
       // En la página 2 solo hay productos baratos
       const page2Products = [catalogData[0]]; // Chupón 150
-      // El slider NO debe recalcularse desde page2Products:
+      assert.strictEqual(computeCatalogMaxPrice(page2Products), 1000);
       assert.strictEqual(catalogMax, 3500);
       assert.strictEqual(clampPriceRange(null, catalogMax), 3500);
     });

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Edit2, Copy, Trash2, X } from 'lucide-react';
 import LoadingSpinner from './LoadingSpinner';
-import { getOptimizedSupabaseUrl, resolveStorageUrl } from './OptimizedImage';
+import { resolveStorageUrl } from './OptimizedImage';
 
 export const ProductsTable = ({
   loading,

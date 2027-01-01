@@ -327,14 +327,26 @@ export const orderRepository = {
     return typeof rpcOrder === 'string' ? JSON.parse(rpcOrder) : rpcOrder;
   },
 
-  async updateStatus(id, status) {
-    const { data, error } = await supabase
-      .from('orders')
-      .update({ status })
-      .eq('id', id)
-      .select()
-      .single();
+  async trashAtomic(order, action) {
+    const { error } = await supabase.rpc('trash_order_atomic', {
+      p_id: order.id,
+      p_revision: order.inventory_revision,
+      p_action: action
+    });
     if (error) throw error;
+    dataCache.invalidate('orders');
+  },
+
+  async updateAtomic(order, patch) {
+    const { data, error } = await supabase.rpc('update_order_atomic', {
+      p_id: order.id,
+      p_revision: order.inventory_revision,
+      p_patch: patch
+    }).single();
+    if (error) throw error;
+    for (const prefix of ['orders', 'products', 'product:', 'catalog', 'layaways']) {
+      dataCache.invalidate(prefix);
+    }
     return data;
   }
 };
