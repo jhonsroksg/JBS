@@ -697,3 +697,30 @@ export const userRepository = {
   }
 };
 
+// --- 7. ADMIN AUDIT LOG REPOSITORY (READ-ONLY, MFA AAL2 ENFORCED ON SERVER) ---
+export const adminAuditRepository = {
+  async getPage({
+    dateFrom = null,
+    dateTo = null,
+    actorId = null,
+    action = 'ALL',
+    entityType = 'ALL',
+    outcome = 'ALL',
+    page = 0,
+    limit = 25
+  } = {}) {
+    const { data, error } = await supabase.rpc('get_admin_audit_log_page', {
+      p_date_from: dateFrom || null,
+      p_date_to: dateTo || null,
+      p_actor_id: actorId || null,
+      p_action: action || 'ALL',
+      p_entity_type: entityType || 'ALL',
+      p_outcome: outcome || 'ALL',
+      p_page: page,
+      p_limit: limit
+    });
+    if (error) throw error;
+    return data || { rows: [], total: 0, page, limit };
+  }
+};
+
