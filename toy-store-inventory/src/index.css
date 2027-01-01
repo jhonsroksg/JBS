@@ -835,3 +835,6 @@ html {
     scroll-behavior: auto !important;
   }
 }
+
+.topbar .user-profile { max-width: 50%; min-width: 0; }
+.topbar .profile-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

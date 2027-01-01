@@ -8,3 +8,14 @@
 .audit-page summary { cursor: pointer; }
 .audit-page time { display: block; color: var(--text-secondary); font-size: .9rem; margin-top: .25rem; }
 .audit-page pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+.audit-controls button {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: .6rem;
+  min-height: 44px;
+  padding: .6rem 1rem;
+  font: inherit;
+  cursor: pointer;
+}
+.audit-controls button:disabled { opacity: .55; cursor: default; }

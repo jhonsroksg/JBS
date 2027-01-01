@@ -125,14 +125,14 @@ const MainLayout = () => {
       <main className="main-content">
         <header className="topbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            <button className="mobile-menu-btn" onClick={() => setIsMobileMenuOpen(true)}>
+            <button className="mobile-menu-btn" aria-label="Abrir menú" onClick={() => setIsMobileMenuOpen(true)}>
               <Menu />
             </button>
             <div className="topbar-title">Administración</div>
           </div>
-          <div className="user-profile" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ textAlign: 'right' }}>
-              <div style={{ fontWeight: 600, fontSize: '0.9rem', color: '#1e293b' }}>{userName}</div>
+          <div className="user-profile">
+            <div style={{ textAlign: 'right', minWidth: 0 }}>
+              <div className="profile-name" title={userName} style={{ fontWeight: 600, fontSize: '0.9rem', color: '#1e293b' }}>{userName}</div>
               <span style={{
                 display: 'inline-flex',
                 alignItems: 'center',
