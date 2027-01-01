@@ -36,8 +36,11 @@ describe('Suite de Seguridad: Defensas Web, Rate Limiting y Monitoreo Sanitizado
 
     const csp = headerMap['Content-Security-Policy-Report-Only'];
     assert.ok(!csp.includes("'unsafe-eval'"), 'CSP NO debe contener unsafe-eval');
+    assert.ok(!csp.includes('https://*.supabase.co'), 'CSP NO debe usar comodín *.supabase.co');
+    assert.ok(!csp.includes('https://*.vercel.app'), 'CSP NO debe usar comodín *.vercel.app');
     assert.ok(csp.includes("default-src 'self'"), 'CSP debe declarar default-src self');
-    assert.ok(csp.includes('https://*.supabase.co'), 'CSP debe autorizar el dominio de Supabase');
+    assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP debe declarar frame-ancestors none');
+    assert.ok(csp.includes('https://yzzxqwqmxpmqododtsie.supabase.co'), 'CSP debe autorizar el proyecto específico de Supabase');
     assert.ok(csp.includes('https://wa.me'), 'CSP debe autorizar redirección de WhatsApp');
   });
 
