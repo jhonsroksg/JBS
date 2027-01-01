@@ -518,3 +518,40 @@ body:has(.layaway-modal-overlay) .floating-whatsapp-btn {
   pointer-events: none !important;
 }
 
+
+.store-header .store-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.store-signout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  background: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 22px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+
+.store-signout:disabled { cursor: wait; }
+.store-signout:focus-visible { outline: 2px solid var(--accent-primary-contrast, #007A84); }
+
+@media (max-width: 600px) {
+  .store-signout { padding: 0; }
+  .store-signout span { display: none; }
+  .store-header .store-brand { min-width: 0; }
+  .store-header .store-brand-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

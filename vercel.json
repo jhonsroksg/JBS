@@ -1,4 +1,5 @@
 {
+  "git": { "deploymentEnabled": { "develop": false, "release/jbs-20261231": false } },
   "outputDirectory": "toy-store-inventory/dist",
   "headers": [
     {

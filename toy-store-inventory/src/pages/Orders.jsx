@@ -1,10 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import { db, layawayRepository, productRepository, deleteLayaway } from '../services/db';
+import { db, layawayRepository, orderRepository, deleteLayaway } from '../services/db';
 import { Eye, X, Download, Send, Edit, Save, Trash2, Truck, Package, CheckCircle, XCircle } from 'lucide-react';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { OrderTabs } from '../components/orders/OrderTabs';
 import { OrderFilters } from '../components/orders/OrderFilters';
 import './Products.css';
+
+const systemStatuses = ['Pendiente', 'Enviado', 'Completado', 'Cancelado'];
+
+function StatusOptions({ current, statuses }) {
+  const choices = new Set(systemStatuses);
+  for (const { name } of statuses) {
+    if (name?.trim() && name === name.trim() &&
+        !systemStatuses.some(status => status.toLowerCase() === name.toLowerCase())) {
+      choices.add(name);
+    }
+  }
+  return <>
+    {current && !choices.has(current) && <option disabled value={current}>{current} (histórico)</option>}
+    {[...choices].filter(name => current !== 'Cancelado' || ['Cancelado', 'Pendiente'].includes(name))
+      .map(name => <option key={name} value={name}>{name}</option>)}
+  </>;
+}
 
 const Orders = () => {
   const [orders, setOrders] = useState([]);
@@ -12,6 +29,8 @@ const Orders = () => {
   const [deliveryMethods, setDeliveryMethods] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [orderStatuses, setOrderStatuses] = useState([]);
+  const [logistics, setLogistics] = useState(null);
+  const [savingOrder, setSavingOrder] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
   
@@ -123,6 +142,7 @@ const Orders = () => {
   }
 
   const openModal = (order, editMode = false) => {
+    setLogistics(null);
     setSelectedOrder(order);
     setEditedOrder({ ...order, items: order.items ? [...order.items] : [] });
     setIsEditing(editMode);
@@ -131,6 +151,8 @@ const Orders = () => {
   };
 
   const closeModal = () => {
+    if (savingOrder || (logistics && !confirm('¿Descartar los cambios de logística sin guardar?'))) return;
+    setLogistics(null);
     setIsModalOpen(false);
     setSelectedOrder(null);
     setEditedOrder(null);
@@ -169,7 +191,7 @@ const Orders = () => {
   // --- CALCULATION LOGIC ---
   const calculateTotalItems = (items) => {
     if (!items) return 0;
-    return items.reduce((acc, item) => acc + (item.quantity * Number(item.product.discountPrice || item.product.sellingPrice)), 0);
+    return items.reduce((acc, item) => acc + (item.quantity * Number(item.price ?? (item.product.discountPrice || item.product.sellingPrice))), 0);
   };
 
   const getDeliveryCost = (methodId) => {
@@ -211,7 +233,7 @@ const Orders = () => {
   const handleItemQuantityChange = (idx, newQuantity) => {
     if (newQuantity < 1) return;
     const newItems = [...editedOrder.items];
-    newItems[idx].quantity = parseInt(newQuantity);
+    newItems[idx] = { ...newItems[idx], quantity: Number(newQuantity) };
     
     const calc = calculateTotal(newItems, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
     setEditedOrder({ ...editedOrder, items: newItems, subtotal: calc.subtotal, discountAmount: calc.discountAmount, adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
@@ -235,7 +257,7 @@ const Orders = () => {
     const newItems = [...editedOrder.items];
     
     if (existingIdx >= 0) {
-      newItems[existingIdx].quantity += 1;
+      newItems[existingIdx] = { ...newItems[existingIdx], quantity: Number(newItems[existingIdx].quantity) + 1 };
     } else {
       newItems.push({ product: product, quantity: 1 });
     }
@@ -252,33 +274,57 @@ const Orders = () => {
   };
 
   const handleShippingDeliveryChange = (methodId) => {
-    const calc = calculateTotal(shippingOrder.items, methodId, shippingOrder.coupon);
+    const calc = calculateTotal(shippingOrder.items, methodId, shippingOrder.coupon, shippingOrder.adminDiscountValue, shippingOrder.adminDiscountType);
     setShippingOrder({ ...shippingOrder, deliveryMethodId: methodId, total: calc.total });
   };
   // --------------------------
 
-  const saveShippingInfo = async () => {
-    try {
-      const order = orders.find(o => o.id === shippingOrder.id);
-      if (order && shippingOrder.status === 'Cancelado' && order.status !== 'Cancelado') {
-        const confirmed = confirm(`Al marcar como "Cancelado", los artículos se devolverán automáticamente al inventario. ¿Continuar?`);
-        if (!confirmed) return;
-        await returnItemsToStock(shippingOrder);
-      }
-
-      await db.update('orders', shippingOrder.id, {
-        deliveryMethodId: shippingOrder.deliveryMethodId,
-        shippingCompany: shippingOrder.shippingCompany,
-        trackingNumber: shippingOrder.trackingNumber,
-        status: shippingOrder.status,
-        total: shippingOrder.total
-      });
-      closeShippingModal();
-      await loadData();
-    } catch (err) {
-      console.error('Error saving shipping info:', err);
-      alert('Error al guardar la información de despacho.');
+  // El estado visible solo cambia cuando PostgreSQL confirma la transacción.
+  const persistOrder = async (order, patch) => {
+    if (savingOrder) return false;
+    if (patch.status === 'Cancelado' && order.status !== 'Cancelado' &&
+        !confirm('¿Cancelar el pedido y ajustar las existencias?')) {
+      const reset = current => current?.id === order.id ? { ...current, status: order.status } : current;
+      setEditedOrder(reset);
+      setShippingOrder(reset);
+      return false;
     }
+
+    setSavingOrder(true);
+    try {
+      const saved = await orderRepository.updateAtomic(order, patch);
+      setOrders(list => list.map(item => item.id === saved.id ? saved : item));
+      setSelectedOrder(current => current?.id === saved.id ? saved : current);
+      await loadData();
+      return true;
+    } catch (err) {
+      // Una respuesta perdida puede corresponder a una operación ya confirmada.
+      const fresh = await db.getAll('orders').catch(() => null);
+      const latest = fresh?.find(item => item.id === order.id);
+      if (latest) {
+        setSelectedOrder(current => current?.id === latest.id ? latest : current);
+        if (latest.inventory_revision !== order.inventory_revision) {
+          setLogistics(null);
+          setIsEditing(false);
+          closeShippingModal();
+        }
+      }
+      await loadData();
+      alert(err.code === 'P0001' ? err.message :
+        'No se pudo confirmar el cambio. Revisa el pedido antes de reintentar.');
+      return false;
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const saveShippingInfo = async () => {
+    const { deliveryMethodId, shippingCompany, trackingNumber, status } = shippingOrder;
+    const original = orders.find(o => o.id === shippingOrder.id);
+    if (!original) return;
+    if (await persistOrder({ ...shippingOrder, status: original.status }, {
+      deliveryMethodId: deliveryMethodId || null, shippingCompany, trackingNumber, status
+    })) closeShippingModal();
   };
 
   const saveOrder = async () => {
@@ -293,157 +339,37 @@ const Orders = () => {
         return;
       }
     }
-    const origMap = {};
-    if (selectedOrder && selectedOrder.items) {
-      selectedOrder.items.forEach(item => {
-        if (item.product && item.product.id) origMap[item.product.id] = (origMap[item.product.id] || 0) + item.quantity;
-      });
-    }
-    const newMap = {};
-    if (editedOrder && editedOrder.items) {
-      editedOrder.items.forEach(item => {
-        if (item.product && item.product.id) newMap[item.product.id] = (newMap[item.product.id] || 0) + item.quantity;
-      });
-    }
-    const allProductIds = new Set([...Object.keys(origMap), ...Object.keys(newMap)]);
-    // Pre-fetch all products
-    const productList = await Promise.all([...allProductIds].map(id => productRepository.getById(id).catch(() => null)));
-    const productMap = {};
-    productList.forEach(p => { if (p) productMap[p.id] = p; });
-    
-    const deltas = [];
-    
-    // CASO ESPECIAL: Cambio de estado a/desde Cancelado
-    if (selectedOrder.status !== 'Cancelado' && editedOrder.status === 'Cancelado') {
-      // Estaba activo -> ahora se cancela: Devolvemos stock de TODO lo nuevo
-      for (const pId of Object.keys(newMap)) {
-        deltas.push({ pId, delta: -(newMap[pId] || 0) }); // delta negativo para restar del inventario = devolver
-      }
-      // También debemos restar lo que estaba "de más" en el origen? 
-      // No, simplificamos: Si se cancela, devolvemos lo que se está guardando como items.
-    } else if (selectedOrder.status === 'Cancelado' && editedOrder.status !== 'Cancelado') {
-      // Estaba cancelado -> ahora se activa: Quitamos stock de TODO lo nuevo
-      for (const pId of Object.keys(newMap)) {
-        deltas.push({ pId, delta: (newMap[pId] || 0) }); 
-      }
-    } else {
-      // Flujo normal: Diferencia entre viejo y nuevo
-      for (const pId of allProductIds) {
-        const delta = (newMap[pId] || 0) - (origMap[pId] || 0);
-        if (delta !== 0) deltas.push({ pId, delta });
-      }
-    }
-
-    // Validar stock antes de aplicar deltas positivos (deducción)
-    for (const { pId, delta } of deltas) {
-      if (delta > 0) {
-        const product = productMap[pId];
-        if (!product || product.stock < delta) {
-          alert(`Stock insuficiente para "${product ? product.name : pId}". Requerido: ${delta}, Disponible: ${product ? product.stock : 0}`);
-          return;
-        }
-      }
-    }
-
-    await Promise.all(deltas.map(({ pId, delta }) => {
-      const product = productMap[pId];
-      if (product) return db.update('products', pId, { stock: Number(product.stock) - Number(delta) });
-    }));
-    await db.update('orders', editedOrder.id, {
-      customerName: editedOrder.customerName,
-      customerEmail: editedOrder.customerEmail,
-      customerPhone: editedOrder.customerPhone,
-      customerAddress: editedOrder.customerAddress,
-      paymentMethod: editedOrder.paymentMethod,
-      deliveryMethodId: editedOrder.deliveryMethodId,
-      status: editedOrder.status,
-      shippingCompany: editedOrder.shippingCompany,
-      trackingNumber: editedOrder.trackingNumber,
-      items: editedOrder.items,
-      subtotal: editedOrder.subtotal,
-      discountAmount: editedOrder.discountAmount,
-      adminDiscountValue: editedOrder.adminDiscountValue,
-      adminDiscountType: editedOrder.adminDiscountType,
-      total: editedOrder.total
-    });
-    await loadData();
-    setSelectedOrder({ ...editedOrder });
-    setIsEditing(false);
-  };
-
-  const returnItemsToStock = async (order) => {
-    if (!order.items || order.items.length === 0) return;
-    
-    try {
-      const productIds = [...new Set(order.items.filter(i => i.product?.id).map(i => i.product.id))];
-      const productList = await Promise.all(productIds.map(async id => {
-        try {
-          return await productRepository.getById(id).catch(() => null);
-        } catch {
-          console.warn(`Producto ${id} no encontrado al retornar stock. Ignorando.`);
-          return null;
-        }
-      }));
-      
-      const productMap = {};
-      productList.forEach(p => { if (p) productMap[p.id] = p; });
-
-      await Promise.all(order.items.map(async item => {
-        const product = productMap[item.product?.id];
-        if (product) {
-          try {
-            await db.update('products', product.id, { stock: Number(product.stock) + Number(item.quantity) });
-          } catch (e) {
-            console.error(`Error actualizando stock de producto ${product.id}:`, e);
-          }
-        }
-      }));
-    } catch (err) {
-      console.error('Error al retornar stock:', err);
-      throw err; // Re-throw to handle in the caller
-    }
-  };
-
-  const handleCancelOrder = async (order) => {
-    if (order.status === 'Cancelado') { alert('Este pedido ya está cancelado.'); return; }
-    if (confirm(`¿Cancelar el pedido de ${order.customerName}?\n\nLos artículos serán devueltos al inventario.`)) {
-      try {
-        await returnItemsToStock(order);
-        await db.update('orders', order.id, { status: 'Cancelado', cancelledAt: new Date().toISOString() });
-        await loadData();
-      } catch {
-        alert('Error al cancelar el pedido. Reintenta.');
-      }
-    }
-  };
-
-  const handleSoftDelete = async (order) => {
-    // REGLA: No se puede eliminar sin antes haber sido Cancelado
-    if (order.status !== 'Cancelado') {
-      alert('⚠️ Para eliminar un pedido del historial, primero debes marcarlo como "Cancelado" para retornar los artículos al inventario.');
+    if (!editedOrder.items.length) {
+      alert('El pedido debe contener productos.');
       return;
     }
-
-    if (confirm('¿Mover este pedido cancelado a la papelera?')) {
-      try {
-        await db.update('orders', order.id, { isDeleted: true });
-        await loadData();
-      } catch (err) {
-        console.error('Error al mover a papelera:', err);
-        alert('Hubo un error al procesar la eliminación. Reintentando...');
-      }
-    }
+    const { customerName, customerEmail, customerPhone, customerAddress, paymentMethod,
+      deliveryMethodId, status, shippingCompany, trackingNumber, items, adminDiscountValue, adminDiscountType } = editedOrder;
+    const saved = await persistOrder(selectedOrder, {
+      customerName, customerEmail, customerPhone, customerAddress, paymentMethod,
+      deliveryMethodId: deliveryMethodId || null, status, shippingCompany, trackingNumber,
+      items: items.map(item => ({ id: item.product.id, quantity: item.quantity })),
+      adminDiscountValue, adminDiscountType
+    });
+    if (saved) setIsEditing(false);
   };
 
-  const handleHardDelete = async (id) => {
-    if (confirm('¿Eliminar este registro permanentemente? Esta acción NO se puede deshacer.')) {
-      try {
-        await db.delete('orders', id);
-        await loadData();
-      } catch (err) {
-        console.error('Error al eliminar permanentemente:', err);
-        alert('No se pudo borrar el registro permanentemente. Verifica tu conexión.');
-      }
+  const handleCancelOrder = order => persistOrder(order, { status: 'Cancelado' });
+
+  const changeTrash = async (order, action) => {
+    if (savingOrder || order.status !== 'Cancelado') return;
+    const message = action === 'archive'
+      ? '¿Mover este pedido cancelado a la papelera?'
+      : '¿Eliminar este registro permanentemente? Esta acción no se puede deshacer.';
+    if (!confirm(message)) return;
+    setSavingOrder(true);
+    try {
+      await orderRepository.trashAtomic(order, action);
+    } catch (err) {
+      alert(err.code === 'P0001' ? err.message : 'No se pudo confirmar la operación. Revisa la lista.');
+    } finally {
+      await loadData();
+      setSavingOrder(false);
     }
   };
 
@@ -580,40 +506,8 @@ const Orders = () => {
     boxSizing: 'border-box'
   };
 
-  const handleStatusChange = async (id, newStatus) => {
-    try {
-      const order = orders.find(o => o.id === id);
-      if (!order) return;
-
-      // Si se cambia a Cancelado, retornamos stock
-      if (newStatus === 'Cancelado' && order.status !== 'Cancelado') {
-        const confirmed = confirm(`Al marcar como "Cancelado", los artículos se devolverán automáticamente al inventario. ¿Continuar?`);
-        if (!confirmed) return;
-        
-        await returnItemsToStock(order);
-      }
-
-      // Optimistic Update
-      setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus } : o));
-      await db.update('orders', id, { status: newStatus });
-      await loadData();
-    } catch (err) {
-      console.error('Error al actualizar estado:', err);
-      alert('Error al actualizar estado. Reintentando sincronizar...');
-      await loadData();
-    }
-  };
-
-  const handleFieldChange = async (id, field, value) => {
-    // Optimistic Update
-    setOrders(prev => prev.map(o => o.id === id ? { ...o, [field]: value } : o));
-    try {
-      await db.update('orders', id, { [field]: value });
-      loadData();
-    } catch {
-      alert('Error al actualizar campo. Reintentando sincronizar...');
-      await loadData();
-    }
+  const saveLogistics = async () => {
+    if (logistics && await persistOrder(selectedOrder, logistics)) setLogistics(null);
   };
 
   const generatePDF = async (order) => {
@@ -1098,24 +992,24 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                     {activeTab !== 'deleted' && activeTab !== 'cancelled' ? (
                       <>
                         {order.status !== 'Cancelado' && !order.isDeleted && (
-                          <button className="btn-icon cancel-btn" title="Cancelar pedido" onClick={() => handleCancelOrder(order)}><XCircle size={20} strokeWidth={2.5} /></button>
+                          <button className="btn-icon cancel-btn" title="Cancelar pedido" disabled={savingOrder} onClick={() => handleCancelOrder(order)}><XCircle size={20} strokeWidth={2.5} /></button>
                         )}
                         <button className="btn-icon" title="Logística" onClick={() => openShippingModal(order)}><Truck size={20} strokeWidth={2.5} /></button>
                         <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
                         <button className="btn-icon" title="Editar" onClick={() => openModal(order, true)}><Edit size={20} strokeWidth={2.5} /></button>
                         <button className="btn-icon" title="PDF" onClick={() => generatePDF(order)}><Download size={20} strokeWidth={2.5} /></button>
                         <button className="btn-icon" title="WhatsApp" onClick={() => sendWhatsApp(order)}><Send size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Mover a papelera" onClick={() => handleSoftDelete(order)}><Trash2 size={20} strokeWidth={2.5} /></button>
+                        {order.status === 'Cancelado' && <button className="btn-icon danger" title="Mover a papelera" disabled={savingOrder} onClick={() => changeTrash(order, 'archive')}><Trash2 size={20} strokeWidth={2.5} /></button>}
                       </>
                     ) : activeTab === 'cancelled' ? (
                       <>
                         <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Mover a papelera" onClick={() => handleSoftDelete(order)}><Trash2 size={20} strokeWidth={2.5} /></button>
+                        <button className="btn-icon danger" title="Mover a papelera" disabled={savingOrder} onClick={() => changeTrash(order, 'archive')}><Trash2 size={20} strokeWidth={2.5} /></button>
                       </>
                     ) : (
                       <>
                         <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Eliminar permanentemente" onClick={() => handleHardDelete(order.id)}><Trash2 size={20} strokeWidth={2.5} /></button>
+                        <button className="btn-icon danger" title="Eliminar permanentemente" disabled={savingOrder || order.status !== 'Cancelado'} onClick={() => changeTrash(order, 'purge')}><Trash2 size={20} strokeWidth={2.5} /></button>
                       </>
                     )}
                   </td>
@@ -1211,16 +1105,7 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                   onChange={(e) => setShippingOrder({ ...shippingOrder, status: e.target.value })}
                   style={inputStyle}
                 >
-                  {orderStatuses.length > 0 ? (
-                    orderStatuses.map(s => <option key={s.id} value={s.name}>{s.name}</option>)
-                  ) : (
-                    <>
-                      <option value="Pendiente">Pendiente</option>
-                      <option value="Enviado">Enviado</option>
-                      <option value="Completado">Completado</option>
-                      <option value="Cancelado">Cancelado</option>
-                    </>
-                  )}
+                  <StatusOptions current={orders.find(o => o.id === shippingOrder.id)?.status} statuses={orderStatuses} />
                 </select>
               </div>
               
@@ -1232,7 +1117,7 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
             {/* Footer */}
             <div className="modal-actions" style={{ padding: '16px 24px', borderTop: '1px solid var(--border-color)', background: 'var(--bg-tertiary)', flexShrink: 0, margin: 0, display: 'flex', gap: '16px' }}>
               <button className="btn-secondary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeShippingModal}>Cancelar</button>
-              <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={saveShippingInfo}>
+              <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder} onClick={saveShippingInfo}>
                 <Save size={20} style={{marginRight: '8px'}} /> Guardar
               </button>
             </div>
@@ -1506,18 +1391,13 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                         if (isEditing) {
                           setEditedOrder({...editedOrder, status: e.target.value});
                         } else {
-                          handleStatusChange(selectedOrder.id, e.target.value);
-                          setSelectedOrder({...selectedOrder, status: e.target.value});
+                          persistOrder(selectedOrder, { status: e.target.value });
                         }
                       }}
                       style={{...inputStyle, fontWeight: 'bold', fontSize: '1.05rem', background: 'rgba(0,0,0,0.3)'}}
-                            style={{...inputStyle, fontWeight: 'bold', fontSize: '1.05rem', background: 'rgba(0,0,0,0.3)'}}
-                      disabled={selectedOrder.isDeleted}
+                      disabled={savingOrder || selectedOrder.isDeleted || Boolean(logistics)}
                     >
-                      <option value="Pendiente">Pendiente</option>
-                      <option value="Enviado">Enviado</option>
-                      <option value="Completado">Completado</option>
-                      <option value="Cancelado">Cancelado</option>
+                      <StatusOptions current={selectedOrder.status} statuses={orderStatuses} />
                     </select>
                   </div>
                   
@@ -1529,16 +1409,15 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                           type="text"
                           style={inputStyle}
                           placeholder="Ej. CAEX, DHL, Rápidos..."
-                          value={(isEditing ? editedOrder.shippingCompany : selectedOrder.shippingCompany) || ''}
+                          value={(isEditing ? editedOrder.shippingCompany : logistics?.shippingCompany ?? selectedOrder.shippingCompany) || ''}
                           onChange={(e) => {
                             if (isEditing) {
                               setEditedOrder({...editedOrder, shippingCompany: e.target.value});
                             } else {
-                              handleFieldChange(selectedOrder.id, 'shippingCompany', e.target.value);
-                              setSelectedOrder({...selectedOrder, shippingCompany: e.target.value});
+                              setLogistics({ ...logistics, shippingCompany: e.target.value });
                             }
                           }}
-                          disabled={selectedOrder.isDeleted && !isEditing}
+                          disabled={savingOrder || selectedOrder.isDeleted}
                         />
                       </div>
                       <div>
@@ -1547,19 +1426,24 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                           type="text"
                           style={inputStyle}
                           placeholder="Ej. TRK-12345678"
-                          value={(isEditing ? editedOrder.trackingNumber : selectedOrder.trackingNumber) || ''}
+                          value={(isEditing ? editedOrder.trackingNumber : logistics?.trackingNumber ?? selectedOrder.trackingNumber) || ''}
                           onChange={(e) => {
                             if (isEditing) {
                               setEditedOrder({...editedOrder, trackingNumber: e.target.value});
                             } else {
-                              handleFieldChange(selectedOrder.id, 'trackingNumber', e.target.value);
-                              setSelectedOrder({...selectedOrder, trackingNumber: e.target.value});
+                              setLogistics({ ...logistics, trackingNumber: e.target.value });
                             }
                           }}
-                          disabled={selectedOrder.isDeleted && !isEditing}
+                          disabled={savingOrder || selectedOrder.isDeleted}
                         />
                       </div>
                     </div>
+                    {!isEditing && logistics && (
+                      <div>
+                        <button className="btn-primary" disabled={savingOrder} onClick={saveLogistics}>Guardar logística</button>
+                        <button className="btn-secondary" disabled={savingOrder} onClick={() => setLogistics(null)}>Descartar</button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1570,7 +1454,7 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
               {isEditing ? (
                 <>
                   <button className="btn-secondary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={() => setIsEditing(false)}>Cancelar Edición</button>
-                  <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={saveOrder}>
+                  <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder} onClick={saveOrder}>
                     <Save size={20} style={{marginRight: '8px'}} /> Guardar Transacción
                   </button>
                 </>
@@ -1578,7 +1462,7 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
                 <>
                   <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeModal}>Cerrar Detalles</button>
                   {!selectedOrder.isDeleted && (
-                      <button className="btn-secondary" style={{ padding: '14px 24px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={() => setIsEditing(true)}>
+                      <button className="btn-secondary" style={{ padding: '14px 24px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder || Boolean(logistics)} onClick={() => openModal(selectedOrder, true)}>
                         <Edit size={20} style={{marginRight: '8px'}} /> Editar Factura
                       </button>
                   )}

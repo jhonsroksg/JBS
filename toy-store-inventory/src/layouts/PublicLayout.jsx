@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ShoppingCart, X } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../hooks/useToast';
+import { LogOut, ShoppingCart, X } from 'lucide-react';
 import { db, layawayRepository } from '../services/db';
 import { useCart } from '../contexts/CartContext';
 import './PublicLayout.css';
@@ -11,6 +13,25 @@ import SectionNavBar from '../components/SectionNavBar';
 const CheckoutModal = React.lazy(() => import('../components/CheckoutModal'));
 
 const PublicLayout = () => {
+  const { user, signOutHere } = useAuth();
+  const { showToast } = useToast();
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const confirmed = await signOutHere();
+      navigate('/', { replace: true });
+      if (confirmed) showToast('Sesión cerrada en este dispositivo.', 'success');
+      else showToast('Sesión cerrada en este navegador. El servidor no confirmó la revocación.', 'error');
+    } catch {
+      showToast('No se pudo cerrar la sesión. Revisa tu conexión e inténtalo de nuevo.', 'error');
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   const { itemCount, isLayawayMode, setIsLayawayMode } = useCart();
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -130,6 +151,13 @@ const PublicLayout = () => {
           <Link to="/" className="store-link">Tienda</Link>
         </nav>
         <div className="store-actions">
+          {user && (
+            <button type="button" className="store-signout" onClick={handleSignOut}
+              disabled={signingOut} aria-label="Cerrar sesión" title="Cerrar sesión en este dispositivo">
+              <LogOut size={19} aria-hidden="true" />
+              <span>{signingOut ? 'Cerrando…' : 'Cerrar sesión'}</span>
+            </button>
+          )}
           <button className="cart-btn" id="open-cart-btn" onClick={() => setIsSidebarOpen(true)} aria-label="Abrir carrito de compras">
             <ShoppingCart className="cart-icon" aria-hidden="true" />
             {itemCount > 0 && <span className="cart-badge" id="cart-badge-count">{itemCount}</span>}

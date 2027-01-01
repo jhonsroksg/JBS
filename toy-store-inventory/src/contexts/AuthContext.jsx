@@ -217,6 +217,14 @@ export const AuthProvider = ({ children }) => {
       return res;
     },
     signOut: () => supabase.auth.signOut(),
+    signOutHere: async () => {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (!error) return true;
+      // El SDK puede limpiar el navegador aunque falle la revocación en el servidor.
+      const current = await supabase.auth.getSession();
+      if (current.error || current.data.session) throw error;
+      return false;
+    },
   };
 
   return <AuthContext.Provider value={value}>{!loading && children}</AuthContext.Provider>;
