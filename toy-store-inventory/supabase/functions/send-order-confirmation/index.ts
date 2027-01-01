@@ -191,16 +191,15 @@ serve(async (req) => {
     // 5. Idempotencia: Verificar si ya se envió el correo de confirmación
     const { data: existingEvent } = await supabaseAdmin
       .from('email_events')
-      .select('status, resend_id')
+      .select('id, created_at')
       .eq('event_type', 'order_confirmation')
       .eq('reference_id', String(officialOrderId))
       .maybeSingle();
 
-    if (existingEvent?.status === 'sent' || officialOrder.confirmation_email_sent_at) {
+    if (existingEvent || officialOrder.confirmation_email_sent_at) {
       console.log(`[Send Order Email] SKIPPED (Idempotente): Correo de confirmación ya enviado para pedido ${orderCustomNumber}`);
       return new Response(JSON.stringify({ 
         success: true, 
-        email_sent: existingEvent?.status === 'sent' && Boolean(existingEvent.resend_id),
         message: 'Skipped: El correo de confirmación ya fue procesado previamente.',
         orderId: orderCustomNumber 
       }), {
@@ -522,14 +521,13 @@ serve(async (req) => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Idempotency-Key': `order-confirmation/${officialOrderId}`,
             'Authorization': `Bearer ${RESEND_API_KEY}`,
           },
           body: JSON.stringify(resendPayload),
         });
 
         const mailData = await mailRes.json().catch(() => ({}));
-        if (!mailRes.ok || typeof mailData?.id !== 'string' || !mailData.id.trim()) {
+        if (!mailRes.ok) {
           console.error(`[Send Order Email] Falló el proveedor de correo (${mailRes.status}):`, mailData);
           emailErrorMessage = mailData?.message || `Error del proveedor de correo (HTTP ${mailRes.status})`;
         } else {
@@ -620,7 +618,7 @@ serve(async (req) => {
     try {
       await supabaseAdmin
         .from('email_events')
-        .upsert({
+        .insert({
           event_type: 'order_confirmation',
           reference_id: String(officialOrderId),
           recipient_email_hash: maskEmail(customerEmail),
@@ -630,7 +628,7 @@ serve(async (req) => {
             order_number: orderCustomNumber,
             error: emailErrorMessage || undefined
           }
-        }, { onConflict: 'event_type,reference_id', ignoreDuplicates: !emailSendSuccess });
+        });
 
       if (emailSendSuccess) {
         await supabaseAdmin
