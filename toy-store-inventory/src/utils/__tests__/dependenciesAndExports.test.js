@@ -18,12 +18,14 @@ describe('Misión 04 - Validación de Dependencias, Carga Diferida y Exportadore
     assert.equal(xlsxEntry.license, 'Apache-2.0');
   });
 
-  it('2. Verifica carga diferida de jspdf y xlsx en Orders.jsx y Products.jsx', () => {
+  it('2. Verifica carga diferida de jspdf y xlsx en orderExportService.js (Orders) y Products.jsx', () => {
     const ordersSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/Orders.jsx'), 'utf8');
+    const orderExportSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/orderExportService.js'), 'utf8');
     const productsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/Products.jsx'), 'utf8');
 
-    assert.ok(ordersSrc.includes("import('jspdf')"), 'Orders.jsx debe cargar jspdf de forma diferida');
-    assert.ok(ordersSrc.includes("import('xlsx')"), 'Orders.jsx debe cargar xlsx de forma diferida');
+    assert.ok(!/from\s+['"](?:jspdf|xlsx)['"]/.test(ordersSrc), 'Orders.jsx no debe importar estáticamente jspdf ni xlsx');
+    assert.ok(orderExportSrc.includes("import('jspdf')"), 'orderExportService.js debe cargar jspdf de forma diferida');
+    assert.ok(orderExportSrc.includes("import('xlsx')"), 'orderExportService.js debe cargar xlsx de forma diferida');
     assert.ok(productsSrc.includes("import('xlsx')"), 'Products.jsx debe cargar xlsx de forma diferida');
   });
 
