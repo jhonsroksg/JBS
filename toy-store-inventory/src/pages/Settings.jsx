@@ -1,3 +1,4 @@
+import { localMfaQr } from '../utils/mfaQr';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db, userRepository } from '../services/db';
@@ -1092,13 +1093,12 @@ const Settings = () => {
                   <h3 style={{ marginBottom: '10px', color: 'var(--text-primary)' }}>Configura tu Aplicación</h3>
                   <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '24px' }}>Escanea este código QR con Google Authenticator o Authy.</p>
                   
-                  <div style={{ background: 'white', padding: '15px', borderRadius: '12px', display: 'inline-block', marginBottom: '20px', boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
-                    <img 
-                      src={mfaEnrollment.totp.qr_code || `https://chart.googleapis.com/chart?chs=200x200&chld=M|0&cht=qr&chl=${encodeURIComponent(mfaEnrollment.totp.uri)}`} 
-                      alt="MFA QR Code" 
-                      style={{ display: 'block', width: '200px', height: '200px' }}
-                    />
-                  </div>
+                  {localMfaQr(mfaEnrollment.totp.qr_code) ? (
+                    <img src={localMfaQr(mfaEnrollment.totp.qr_code)} alt="Código QR de configuración MFA"
+                      style={{ maxWidth: '100%', width: 220, background: 'white', padding: 10 }} />
+                  ) : (
+                    <p>Introduce esta clave en tu aplicación autenticadora <code style={{ overflowWrap: 'anywhere' }}>{mfaEnrollment.totp.secret}</code></p>
+                  )}
 
                   <div style={{ maxWidth: '300px', margin: '0 auto' }}>
                     <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, textAlign: 'left', marginBottom: '8px', color: 'var(--text-primary)' }}>Introduce el código de 6 dígitos:</label>

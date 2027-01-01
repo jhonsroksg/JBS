@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { localMfaQr } from '../utils/mfaQr';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
@@ -27,31 +28,32 @@ const MfaSetup = () => {
   const [success, setSuccess] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
 
-  // Iniciar enrolamiento de factor TOTP
-  const startEnrollment = useCallback(async () => {
-    setEnrolling(true);
-    setError(null);
-    try {
-      const { data, error: enrollError } = await supabase.auth.mfa.enroll({
-        factorType: 'totp',
-        friendlyName: `JOA Admin Authenticator (${user?.email || 'Admin'})`
-      });
-
-      if (enrollError) throw enrollError;
-      setEnrollmentData(data);
-    } catch (err) {
-      console.error('Error al iniciar enrolamiento TOTP:', err);
-      setError(err.message || 'No se pudo generar el código QR. Inténtalo de nuevo.');
-    } finally {
-      setEnrolling(false);
-    }
-  }, [user]);
-
+  // Al verificar el factor cambia el objeto user, pero no su identificador.
+  const userId = user?.id;
   useEffect(() => {
-    if (user && role === 'admin' && !hasMfaEnrolled) {
-      startEnrollment();
+    if (!userId || role !== 'admin' || hasMfaEnrolled || mfaLevel === 'aal2') return;
+    let active = true;
+    async function enroll() {
+      try {
+        const factors = await supabase.auth.mfa.listFactors();
+        if (!active) return;
+        if (factors.error) throw factors.error;
+        if (factors.data.totp.some(f => f.status === 'verified')) {
+          navigate('/login', { replace: true });
+          return;
+        }
+        const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp' });
+        if (error) throw error;
+        if (active) setEnrollmentData(data);
+      } catch {
+        if (active) setError('No se pudo iniciar la verificación. Recarga la página para reintentar.');
+      } finally {
+        if (active) setEnrolling(false);
+      }
     }
-  }, [user, role, hasMfaEnrolled, startEnrollment]);
+    enroll();
+    return () => { active = false; };
+  }, [userId, role, hasMfaEnrolled, mfaLevel, navigate]);
 
   // Si no hay usuario autenticado, redirigir a Login
   if (!user) {
@@ -222,7 +224,7 @@ const MfaSetup = () => {
                 <span>Paso 1: Escanea con tu app autenticadora</span>
               </div>
 
-              {enrollmentData?.totp?.qr_code || enrollmentData?.totp?.uri ? (
+              {localMfaQr(enrollmentData?.totp?.qr_code) ? (
                 <div style={{
                   background: '#ffffff',
                   padding: '14px',
@@ -232,7 +234,7 @@ const MfaSetup = () => {
                   marginBottom: '14px'
                 }}>
                   <img
-                    src={enrollmentData.totp.qr_code || `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(enrollmentData.totp.uri)}`}
+                    src={localMfaQr(enrollmentData.totp.qr_code)}
                     alt="Código QR de Configuración MFA"
                     style={{ width: '180px', height: '180px', display: 'block' }}
                   />
@@ -317,7 +319,7 @@ const MfaSetup = () => {
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={loading || totpCode.length !== 6}
+                disabled={loading || !enrollmentData || totpCode.length !== 6}
                 style={{
                   width: '100%',
                   padding: '14px',
