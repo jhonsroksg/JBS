@@ -321,6 +321,7 @@ export function buildProductsWorkbook(XLSX, products, {
       ? roundMoney(p.discountPrice)
       : '';
     row['Stock'] = Number.isFinite(Number(p.stock)) ? Number(p.stock) : 0;
+    if (includeCost && p.stock_revision != null) row['Versión stock'] = String(p.stock_revision);
     row['Stock Mínimo'] = Number.isFinite(Number(p.minStock)) ? Number(p.minStock) : 0;
     return row;
   });

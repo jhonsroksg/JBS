@@ -219,7 +219,7 @@ export const CartProvider = ({ children }) => {
     let success = true;
     saveCart(prevCart => {
       const currentCart = [...prevCart];
-      let targetIndex = -1;
+      let targetIndex;
 
       if (typeof indexOrId === 'number') {
         targetIndex = indexOrId;

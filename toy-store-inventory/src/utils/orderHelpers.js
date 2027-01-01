@@ -83,7 +83,7 @@ export function calculateOrderTotals(
     else couponDiscount = coupon.discountValue;
   }
 
-  let adminDiscount = 0;
+  let adminDiscount;
   const val = Number(adminDiscVal || 0);
   if (adminDiscType === 'percentage') adminDiscount = sub * (val / 100);
   else adminDiscount = val;

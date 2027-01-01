@@ -109,7 +109,7 @@ function mockValidateCoupon(p_code, p_context = {}, { couponsDb = createMockCoup
     return { valid: false, message: `El monto mínimo de compra para este cupón es de L ${minPurchase}.` };
   }
 
-  let discount = 0;
+  let discount;
   if (coupon.discountType === 'percentage') {
     discount = subtotal > 0 ? Math.round((subtotal * (coupon.discountValue / 100)) * 100) / 100 : 0;
   } else {

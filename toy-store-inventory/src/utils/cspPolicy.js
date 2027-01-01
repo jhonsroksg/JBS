@@ -28,9 +28,6 @@ export function buildCspPolicy(env = 'prod', options = {}) {
         'blob:',
         'http://127.0.0.1:57321',
         'http://127.0.0.1:57328',
-        'https://api.qrserver.com',
-        'https://chart.googleapis.com',
-        'https://via.placeholder.com',
       ]
     : [
         "'self'",
@@ -38,9 +35,6 @@ export function buildCspPolicy(env = 'prod', options = {}) {
         'blob:',
         PROD_SUPABASE_ORIGIN,
         'https://joababyshophn.com',
-        'https://api.qrserver.com',
-        'https://chart.googleapis.com',
-        'https://via.placeholder.com',
       ];
 
   const directives = [

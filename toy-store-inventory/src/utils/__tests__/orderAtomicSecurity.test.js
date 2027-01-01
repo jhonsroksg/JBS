@@ -116,7 +116,7 @@ function simulateCreateOrderAtomic(db, orderData) {
       if (!layItem) throw new Error(`El producto "${prod.name}" no pertenece al apartado especificado.`);
       
       const remainingReserved = layItem.quantity_reserved - layItem.quantity_bought;
-      let extraToDeduct = 0;
+      let extraToDeduct;
       if (remainingReserved > 0) {
         extraToDeduct = qty > remainingReserved ? (qty - remainingReserved) : 0;
       } else {
@@ -166,8 +166,8 @@ function simulateCreateOrderAtomic(db, orderData) {
   }
 
   // 7. Validación de envío
-  let deliveryCost = 0;
-  let deliveryName = 'Envío estándar';
+  let deliveryCost;
+  let deliveryName;
   if (orderData.delivery_type === 'party') {
     deliveryCost = 0;
     deliveryName = 'Entregar directamente el día de la fiesta';

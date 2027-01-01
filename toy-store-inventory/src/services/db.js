@@ -200,13 +200,20 @@ export const productRepository = {
     return true;
   },
 
-  async adjustStockAtomic(productId, newStock, reason, movementType = 'AJUSTE_MANUAL', referenceId = null) {
-    const { data, error } = await supabase.rpc('adjust_product_stock_atomic', {
+  async getForInventory(id) {
+    const { data, error } = await supabase.from('products').select('*').eq('id', id).single();
+    if (error) throw error;
+    return data;
+  },
+
+  async saveAtomic(productId, stock, revision, patch, reason, type = 'AJUSTE_MANUAL') {
+    const { data, error } = await supabase.rpc('save_product_atomic', {
       p_product_id: productId,
-      p_new_stock: newStock,
+      p_expected_stock: stock,
+      p_expected_revision: revision,
+      p_patch: patch,
       p_reason: reason,
-      p_movement_type: movementType,
-      p_reference_id: referenceId
+      p_movement_type: type
     });
     if (error) throw error;
     dataCache.invalidate('products');

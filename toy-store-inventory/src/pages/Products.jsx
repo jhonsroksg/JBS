@@ -1,3 +1,4 @@
+import { stockQuantity, validateInventoryRows } from '../utils/inventoryInput';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { productRepository, db, dataCache } from '../services/db';
@@ -135,8 +136,9 @@ const Products = () => {
       // Cargamos detalles completos (incluyendo joins) en segundo plano
       setLoading(true);
       try {
-        const fullProduct = await productRepository.getById(product.id);
+        const fullProduct = await productRepository.getForInventory(product.id);
         if (fullProduct) {
+          setOriginalStock(fullProduct.stock);
           setFormData({
             ...fullProduct,
             costPrice: fullProduct.costPrice ? Number(fullProduct.costPrice).toFixed(2) : '',
@@ -199,7 +201,7 @@ const Products = () => {
 
     setLoading(true);
     try {
-      const fullProduct = await productRepository.getById(product.id);
+      const fullProduct = await productRepository.getForInventory(product.id);
       if (fullProduct) {
         setFormData({
           ...fullProduct,
@@ -351,6 +353,10 @@ const Products = () => {
     e.preventDefault();
     setLoading(true);
     try {
+      const stock = stockQuantity(formData.stock);
+      if (editingId && stock !== originalStock && stockAdjustmentReason.trim().length < 3) {
+        throw new Error('Indica el motivo del ajuste (mínimo 3 caracteres).');
+      }
       // 1. Subir nuevos archivos a Storage si existen
       const finalImages = [];
       for (let i = 0; i < (formData.images || []).length; i++) {
@@ -378,7 +384,7 @@ const Products = () => {
         discountPrice: (formData.discountPrice !== "" && formData.discountPrice !== null && !isNaN(formData.discountPrice)) 
           ? parseFloat(formData.discountPrice) 
           : null,
-        stock: parseInt(formData.stock) || 0,
+        stock,
         minStock: parseInt(formData.minStock) || 0,
         section: formData.section || 'TODOS',
         imageUrl: (finalImages && finalImages.length > 0) ? finalImages[0] : '',
@@ -386,23 +392,8 @@ const Products = () => {
       };
 
       if (editingId) {
-        const nextStock = parseInt(formData.stock, 10) || 0;
-        const stockChanged = nextStock !== originalStock;
-        if (stockChanged && (!stockAdjustmentReason || stockAdjustmentReason.trim().length < 3)) {
-          alert('Debes indicar el motivo del ajuste de inventario (mínimo 3 caracteres).');
-          setLoading(false);
-          return;
-        }
-        const { stock: _ignoredStock, ...fieldsWithoutStock } = dataToSave;
-        await productRepository.update(editingId, fieldsWithoutStock);
-        if (stockChanged) {
-          await productRepository.adjustStockAtomic(
-            editingId,
-            nextStock,
-            stockAdjustmentReason.trim(),
-            'AJUSTE_MANUAL'
-          );
-        }
+        await productRepository.saveAtomic(editingId, originalStock, formData.stock_revision,
+          dataToSave, stockAdjustmentReason.trim());
       } else {
         await productRepository.create(dataToSave);
       }
@@ -419,6 +410,7 @@ const Products = () => {
         alert('¡Producto guardado exitosamente!');
       }
     } catch (error) {
+      if (error.code === '40001') await loadData();
       console.error('Error al guardar producto:', error);
       alert('Error al guardar: ' + (error.message || 'Verifica los datos e intenta de nuevo.'));
     } finally {
@@ -514,6 +506,7 @@ const Products = () => {
           return;
         }
 
+        validateInventoryRows(rows, products);
         let imported = 0;
         let updated = 0;
 
@@ -540,22 +533,13 @@ const Products = () => {
             discountPrice: row['Precio Oferta'] && !isNaN(parseFloat(row['Precio Oferta'])) && parseFloat(row['Precio Oferta']) > 0
               ? parseFloat(row['Precio Oferta']) 
               : null,
-            stock: Math.max(0, parseInt(row['Stock'], 10) || 0),
+            stock: stockQuantity(row.Stock),
             minStock: Math.max(0, parseInt(row['Stock Mínimo'], 10) || 0),
           };
 
           if (existing) {
-            const nextStock = productData.stock;
-            const { stock: _ignoredStock, ...fieldsWithoutStock } = productData;
-            await productRepository.update(existing.id, fieldsWithoutStock);
-            if (nextStock !== (Number(existing.stock) || 0)) {
-              await productRepository.adjustStockAtomic(
-                existing.id,
-                nextStock,
-                'Importación masiva Excel',
-                'IMPORTACION_EXCEL'
-              );
-            }
+            await productRepository.saveAtomic(existing.id, existing.stock, existing.stock_revision,
+              productData, 'Importación masiva Excel', 'IMPORTACION_EXCEL');
             updated++;
           } else {
             await productRepository.create({
@@ -571,7 +555,8 @@ const Products = () => {
         showToast(`Importación exitosa: ${imported} creados, ${updated} actualizados.`, 'success');
       } catch (error) {
         console.error('Error importando Excel:', error);
-        showToast('Error al procesar el archivo Excel. Asegúrate de que las columnas tengan el formato correcto.', 'error');
+        await loadData();
+        showToast(error.message || 'Error al procesar el archivo Excel.', 'error');
       } finally {
         setIsImportingExcel(false);
         e.target.value = '';
@@ -811,7 +796,7 @@ const Products = () => {
               <div className="form-row">
                 <div className="form-group">
                   <label>Stock Actual</label>
-                  <input type="number" name="stock" value={formData.stock} onChange={handleChange} required />
+                  <input type="number" name="stock" min="0" step="1" max="2147483647" value={formData.stock} onChange={handleChange} required />
                 </div>
                 <div className="form-group">
                   <label>Stock Mínimo (Alerta)</label>

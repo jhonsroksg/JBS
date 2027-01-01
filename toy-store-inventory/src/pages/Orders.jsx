@@ -60,10 +60,6 @@ const Orders = () => {
   });
   const [customDateEnd, setCustomDateEnd] = useState(() => getTegucigalpaDateISO());
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
   const loadData = async () => {
     try {
       const [data, prods, delMethods, payMethods, statuses] = await Promise.all([
@@ -92,6 +88,12 @@ const Orders = () => {
       setLayaways([]);
     }
   };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+
 
   const { cancelled: cancelledOrders } = partitionOrdersByTab(orders);
   const displayOrders = getFilteredOrders(orders, {

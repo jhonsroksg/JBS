@@ -2,7 +2,7 @@
 -- ROLLBACK 14: REVERTIR KARDEX DE INVENTARIO SIN DESTRUIR HISTORIAL
 -- FECHA: 2027-01-01
 -- NOTA:
---   1. Desactiva el trigger de auditoría en products y las RPCs operativas de Kardex.
+--   1. Mantiene el trigger de auditoría en products y las RPCs operativas de Kardex.
 --   2. Conserva intactas public.inventory_kardex, public.inventory_kardex_cutoffs,
 --      trg_kardex_immutable, jbs_prevent_kardex_mutation() y has_inventory_permission()
 --      para no destruir movimientos históricos ni romper políticas RLS de solo lectura.
@@ -19,8 +19,111 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
-DROP TRIGGER IF EXISTS jbs_products_kardex_audit ON public.products;
-DROP FUNCTION IF EXISTS public.jbs_products_kardex_audit();
+LOCK TABLE public.products IN SHARE ROW EXCLUSIVE MODE;
+CREATE OR REPLACE FUNCTION public.jbs_products_kardex_audit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_type TEXT;
+  v_reason TEXT;
+  v_ref_type TEXT;
+  v_ref_id TEXT;
+  v_actor_scope TEXT;
+  v_actor_id UUID;
+  v_sku TEXT;
+  v_name TEXT;
+  v_delta INTEGER;
+BEGIN
+  v_actor_id := auth.uid();
+  v_type := NULLIF(BTRIM(current_setting('jbs.kardex_type', true)), '');
+  v_reason := NULLIF(BTRIM(current_setting('jbs.kardex_reason', true)), '');
+  v_ref_type := NULLIF(BTRIM(current_setting('jbs.kardex_ref_type', true)), '');
+  v_ref_id := NULLIF(BTRIM(current_setting('jbs.kardex_ref_id', true)), '');
+  v_actor_scope := NULLIF(BTRIM(current_setting('jbs.kardex_actor_scope', true)), '');
+
+  IF v_actor_scope IS NULL THEN
+    v_actor_scope := CASE WHEN v_actor_id IS NOT NULL THEN 'admin' ELSE 'system' END;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    v_sku := COALESCE(NULLIF(BTRIM(NEW.sku), ''), 'SIN-SKU-' || left(NEW.id::text, 8));
+    v_name := COALESCE(NULLIF(BTRIM(NEW.name), ''), 'Producto');
+    IF NOT EXISTS (
+      SELECT 1 FROM public.inventory_kardex
+      WHERE product_id = NEW.id AND movement_type = 'SALDO_INICIAL'
+    ) THEN
+      INSERT INTO public.inventory_kardex (
+        product_id, sku, product_name, movement_type,
+        quantity_delta, previous_stock, new_stock,
+        reason, reference_type, reference_id,
+        actor_scope, actor_id
+      ) VALUES (
+        NEW.id, v_sku, v_name, 'SALDO_INICIAL',
+        COALESCE(NEW.stock, 0), 0, COALESCE(NEW.stock, 0),
+        COALESCE(v_reason, 'Alta de producto / Saldo inicial'),
+        COALESCE(v_ref_type, 'product'),
+        COALESCE(v_ref_id, NEW.id::text),
+        v_actor_scope, v_actor_id
+      );
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.stock IS NOT DISTINCT FROM OLD.stock THEN
+      RETURN NEW;
+    END IF;
+
+    v_reason := COALESCE(v_reason, 'Movimiento durante reversión');
+    v_ref_type := COALESCE(v_ref_type, 'rollback');
+    v_delta := COALESCE(NEW.stock, 0) - COALESCE(OLD.stock, 0);
+    v_sku := COALESCE(NULLIF(BTRIM(NEW.sku), ''), NULLIF(BTRIM(OLD.sku), ''), 'SIN-SKU-' || left(NEW.id::text, 8));
+    v_name := COALESCE(NULLIF(BTRIM(NEW.name), ''), NULLIF(BTRIM(OLD.name), ''), 'Producto');
+
+    INSERT INTO public.inventory_kardex (
+      product_id, sku, product_name, movement_type,
+      quantity_delta, previous_stock, new_stock,
+      reason, reference_type, reference_id,
+      actor_scope, actor_id
+    ) VALUES (
+      NEW.id, v_sku, v_name,
+      COALESCE(v_type, 'AJUSTE_MANUAL'),
+      v_delta, COALESCE(OLD.stock, 0), COALESCE(NEW.stock, 0),
+      COALESCE(v_reason, 'Ajuste de inventario'),
+      COALESCE(v_ref_type, 'product'),
+      COALESCE(v_ref_id, NEW.id::text),
+      v_actor_scope, v_actor_id
+    );
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    IF COALESCE(OLD.stock, 0) <> 0 THEN
+      v_sku := COALESCE(NULLIF(BTRIM(OLD.sku), ''), 'SIN-SKU-' || left(OLD.id::text, 8));
+      v_name := COALESCE(NULLIF(BTRIM(OLD.name), ''), 'Producto');
+      INSERT INTO public.inventory_kardex (
+        product_id, sku, product_name, movement_type,
+        quantity_delta, previous_stock, new_stock,
+        reason, reference_type, reference_id,
+        actor_scope, actor_id
+      ) VALUES (
+        OLD.id, v_sku, v_name, 'BAJA_PRODUCTO',
+        -OLD.stock, OLD.stock, 0,
+        COALESCE(v_reason, 'Retiro de producto del catálogo'),
+        'product', OLD.id::text,
+        v_actor_scope, v_actor_id
+      );
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
 DROP FUNCTION IF EXISTS public.init_kardex_opening_balances();
 DROP FUNCTION IF EXISTS public.create_kardex_cutoff(UUID);
 DROP FUNCTION IF EXISTS public.adjust_product_stock_atomic(UUID, INTEGER, TEXT, TEXT, TEXT);
