@@ -32,7 +32,7 @@ export const ProductCard = ({
         aria-label={`Ver detalles de ${product.name}`}
       >
         <OptimizedImage 
-          src={product.imageUrl || 'https://via.placeholder.com/300'} 
+          src={product.imageUrl || product.images?.[0]}
           alt={product.name} 
           className="product-image" 
           priority={priority}

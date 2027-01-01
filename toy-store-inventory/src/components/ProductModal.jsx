@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Package, CheckCircle, MessageCircle, Zap, ShoppingCart, Share2, ChevronLeft, ChevronRight, Maximize2, Tag, Calendar, Heart } from 'lucide-react';
-import { OptimizedImage } from './OptimizedImage';
+import { OptimizedImage, resolveStorageUrl } from './OptimizedImage';
 import { useFavorites } from '../contexts/FavoritesContext';
 import { recordRecentProduct } from '../utils/recentProducts';
 import './ProductModal.css';
@@ -42,7 +42,7 @@ export const ProductModal = ({
 
   if (!product) return null;
 
-  const images = product.images || [product.imageUrl || 'https://via.placeholder.com/400'];
+  const images = product.images?.length ? product.images : [product.imageUrl];
 
   return (
     <div className="modal-overlay product-modal-overlay" style={{ zIndex: 1000 }} role="dialog" aria-modal="true" aria-labelledby="modal-product-title">
@@ -70,7 +70,7 @@ export const ProductModal = ({
               </>
             )}
             
-            <button className="btn-fullscreen-toggle" onClick={() => window.open(images[mainImageIndex], '_blank')} aria-label="Ver imagen en tamaño completo">
+            <button className="btn-fullscreen-toggle" onClick={() => window.open(resolveStorageUrl(images[mainImageIndex]), '_blank', 'noopener,noreferrer')} aria-label="Ver imagen en tamaño completo">
               <Maximize2 size={18} aria-hidden="true" />
             </button>
           </div>

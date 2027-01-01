@@ -174,7 +174,7 @@ const ProductPage = () => {
         <div style={{ flex: '1.2', minWidth: '300px', display: 'flex', flexDirection: 'column', background: 'var(--bg-secondary)', borderRight: '1px solid var(--border-color)' }}>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '20px', minHeight: '400px' }}>
             <OptimizedImage 
-              src={(product.images && product.images.length > 0) ? product.images[mainImageIndex] : (product.imageUrl || 'https://via.placeholder.com/400')} 
+              src={product.images?.[mainImageIndex] || product.imageUrl}
               alt={product.name} 
               className="modal-main-image"
               priority={true}
