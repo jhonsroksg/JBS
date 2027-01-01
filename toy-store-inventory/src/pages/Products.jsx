@@ -27,6 +27,8 @@ const Products = () => {
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isImportingExcel, setIsImportingExcel] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [originalStock, setOriginalStock] = useState(0);
+  const [stockAdjustmentReason, setStockAdjustmentReason] = useState('');
   const [draggedImageIndex, setDraggedImageIndex] = useState(null);
 
   const [formData, setFormData] = useState({
@@ -115,6 +117,8 @@ const Products = () => {
   const handleOpenModal = async (product = null) => {
     if (product) {
       setEditingId(product.id);
+      setOriginalStock(Number(product.stock) || 0);
+      setStockAdjustmentReason('');
       // Cargamos datos básicos inmediatamente para evitar modal vacío
       setFormData({
         ...product,
@@ -149,6 +153,8 @@ const Products = () => {
       }
     } else {
       setEditingId(null);
+      setOriginalStock(0);
+      setStockAdjustmentReason('');
       setFormData({
         sku: '',
         name: '',
@@ -379,7 +385,23 @@ const Products = () => {
       };
 
       if (editingId) {
-        await productRepository.update(editingId, dataToSave);
+        const nextStock = parseInt(formData.stock, 10) || 0;
+        const stockChanged = nextStock !== originalStock;
+        if (stockChanged && (!stockAdjustmentReason || stockAdjustmentReason.trim().length < 3)) {
+          alert('Debes indicar el motivo del ajuste de inventario (mínimo 3 caracteres).');
+          setLoading(false);
+          return;
+        }
+        const { stock: _ignoredStock, ...fieldsWithoutStock } = dataToSave;
+        await productRepository.update(editingId, fieldsWithoutStock);
+        if (stockChanged) {
+          await productRepository.adjustStockAtomic(
+            editingId,
+            nextStock,
+            stockAdjustmentReason.trim(),
+            'AJUSTE_MANUAL'
+          );
+        }
       } else {
         await productRepository.create(dataToSave);
       }
@@ -531,7 +553,17 @@ const Products = () => {
           };
 
           if (existing) {
-            await productRepository.update(existing.id, productData);
+            const nextStock = productData.stock;
+            const { stock: _ignoredStock, ...fieldsWithoutStock } = productData;
+            await productRepository.update(existing.id, fieldsWithoutStock);
+            if (nextStock !== (Number(existing.stock) || 0)) {
+              await productRepository.adjustStockAtomic(
+                existing.id,
+                nextStock,
+                'Importación masiva Excel',
+                'IMPORTACION_EXCEL'
+              );
+            }
             updated++;
           } else {
             await productRepository.create({
@@ -794,6 +826,21 @@ const Products = () => {
                   <input type="number" name="minStock" value={formData.minStock} onChange={handleChange} required />
                 </div>
               </div>
+              {editingId && (parseInt(formData.stock, 10) || 0) !== originalStock && (
+                <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+                    Motivo del ajuste manual de inventario *
+                  </label>
+                  <input
+                    type="text"
+                    value={stockAdjustmentReason}
+                    onChange={(e) => setStockAdjustmentReason(e.target.value)}
+                    placeholder="Ej. Conteo físico, reposición, merma o daño"
+                    required
+                    minLength={3}
+                  />
+                </div>
+              )}
               <div className="form-row">
                 <div className="form-group">
                   <label>Marca</label>

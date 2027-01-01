@@ -12,7 +12,9 @@ const MainLayout = React.lazy(() => import('./layouts/MainLayout'));
 const ProtectedRoute = React.lazy(() => import('./components/ProtectedRoute'));
 const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const Products = React.lazy(() => import('./pages/Products'));
+const Kardex = React.lazy(() => import('./pages/Kardex'));
 const Categories = React.lazy(() => import('./pages/Categories'));
+const isKardexEnabled = import.meta.env.VITE_ENABLE_KARDEX_VIEW !== 'false';
 const Orders = React.lazy(() => import('./pages/Orders'));
 const Customers = React.lazy(() => import('./pages/Customers'));
 const ProductPage = React.lazy(() => import('./pages/ProductPage'));
@@ -85,6 +87,13 @@ function App() {
                           <Products />
                         </ProtectedRoute>
                       } />
+                      {isKardexEnabled && (
+                        <Route path="kardex" element={
+                          <ProtectedRoute requiredPermission="productos">
+                            <Kardex />
+                          </ProtectedRoute>
+                        } />
+                      )}
                       <Route path="categories" element={
                         <ProtectedRoute requiredPermission="productos">
                           <Categories />
