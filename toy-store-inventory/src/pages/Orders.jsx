@@ -1,34 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { db, layawayRepository, orderRepository, deleteLayaway } from '../services/db';
-import { Eye, X, Download, Send, Edit, Save, Trash2, Truck, Package, CheckCircle, XCircle } from 'lucide-react';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { OrderTabs } from '../components/orders/OrderTabs';
 import { OrderFilters } from '../components/orders/OrderFilters';
+import { OrdersTable } from '../components/orders/OrdersTable';
+import { LayawaysTable } from '../components/orders/LayawaysTable';
+import { ShippingQuickModal } from '../components/orders/ShippingQuickModal';
+import { OrderDetailModal } from '../components/orders/OrderDetailModal';
+import { LayawayDetailsModal, LayawayEditModal } from '../components/orders/LayawayModals';
 import {
-  buildOrderInvoicePdfDoc,
-  buildOrdersWorkbook,
-  buildOrdersReportPdfDoc,
-  getTegucigalpaDateISO,
-  parseTegucigalpaBoundary,
-} from '../utils/reportExporters';
+  buildWhatsAppOrderUrl,
+  calculateOrderTotals,
+  getFilteredOrders,
+  partitionOrdersByTab,
+} from '../utils/orderHelpers';
+import {
+  exportOrderInvoicePdf,
+  exportOrdersExcel,
+  exportOrdersReportPdf,
+  exportOrdersWord,
+} from '../utils/orderExportService';
+import { getTegucigalpaDateISO } from '../utils/reportExporters';
 import './Products.css';
-
-const systemStatuses = ['Pendiente', 'Enviado', 'Completado', 'Cancelado'];
-
-function StatusOptions({ current, statuses }) {
-  const choices = new Set(systemStatuses);
-  for (const { name } of statuses) {
-    if (name?.trim() && name === name.trim() &&
-        !systemStatuses.some(status => status.toLowerCase() === name.toLowerCase())) {
-      choices.add(name);
-    }
-  }
-  return <>
-    {current && !choices.has(current) && <option disabled value={current}>{current} (histórico)</option>}
-    {[...choices].filter(name => current !== 'Cancelado' || ['Cancelado', 'Pendiente'].includes(name))
-      .map(name => <option key={name} value={name}>{name}</option>)}
-  </>;
-}
 
 const Orders = () => {
   const [orders, setOrders] = useState([]);
@@ -40,21 +33,21 @@ const Orders = () => {
   const [savingOrder, setSavingOrder] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
-  
+
   // Layaways state
   const [layaways, setLayaways] = useState([]);
   const [layawayModalOpen, setLayawayModalOpen] = useState(false);
   const [layawayEditModalOpen, setLayawayEditModalOpen] = useState(false);
   const [selectedLayaway, setSelectedLayaway] = useState(null);
   const [editedLayaway, setEditedLayaway] = useState(null);
+
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editedOrder, setEditedOrder] = useState(null);
-  
   const [shippingModalOpen, setShippingModalOpen] = useState(false);
   const [shippingOrder, setShippingOrder] = useState(null);
-  
+
   const [activeTab, setActiveTab] = useState('all');
   const [productToAdd, setProductToAdd] = useState('');
 
@@ -78,7 +71,7 @@ const Orders = () => {
         db.getAll('products'),
         db.getAll('delivery_methods'),
         db.getAll('payment_methods'),
-        db.getAll('order_statuses')
+        db.getAll('order_statuses'),
       ]);
       data.sort((a, b) => new Date(b.date) - new Date(a.date));
       setOrders(data);
@@ -89,7 +82,7 @@ const Orders = () => {
     } catch (err) {
       console.error('Error al cargar datos principales:', err);
     }
-    
+
     try {
       const lays = await layawayRepository.getLayaways();
       setLayaways(lays || []);
@@ -100,58 +93,14 @@ const Orders = () => {
     }
   };
 
-
-  const allTabOrders    = orders.filter(o => !o.isDeleted);
-  const activeOrders    = orders.filter(o => !o.isDeleted && o.status !== 'Enviado' && o.status !== 'Completado' && o.status !== 'Cancelado');
-  const shippedOrders   = orders.filter(o => !o.isDeleted && o.status === 'Enviado');
-  const completedOrders = orders.filter(o => !o.isDeleted && o.status === 'Completado');
-  const cancelledOrders = orders.filter(o => !o.isDeleted && o.status === 'Cancelado');
-  const deletedOrders   = orders.filter(o => o.isDeleted);
-
-  // Get base orders by tab
-  let baseOrders = [];
-  if (activeTab === 'all')        baseOrders = allTabOrders;
-  else if (activeTab === 'active')     baseOrders = activeOrders;
-  else if (activeTab === 'shipped')    baseOrders = shippedOrders;
-  else if (activeTab === 'completed')  baseOrders = completedOrders;
-  else if (activeTab === 'cancelled')  baseOrders = cancelledOrders;
-  else if (activeTab === 'deleted')    baseOrders = deletedOrders;
-
-  // Apply date filter (America/Tegucigalpa)
-  const applyDateFilter = (list) => {
-    if (dateFilter === 'all') return list;
-    const todayIso = getTegucigalpaDateISO();
-    const todayStart = parseTegucigalpaBoundary(todayIso, 'start');
-    let from;
-    if (dateFilter === 'week') {
-      from = new Date(todayStart.getTime() - 7 * 86400000);
-    } else if (dateFilter === 'biweek') {
-      from = new Date(todayStart.getTime() - 15 * 86400000);
-    } else if (dateFilter === 'month') {
-      from = parseTegucigalpaBoundary(`${todayIso.slice(0, 7)}-01`, 'start');
-    } else if (dateFilter === 'custom') {
-      const f = parseTegucigalpaBoundary(customDateStart, 'start');
-      const t = parseTegucigalpaBoundary(customDateEnd, 'end');
-      return list.filter(o => {
-        const d = new Date(o.date);
-        return d >= f && d <= t;
-      });
-    }
-    return list.filter(o => new Date(o.date) >= from);
-  };
-
-  let displayOrders = applyDateFilter(baseOrders);
-
-  // Apply text search
-  if (searchTerm) {
-    const term = searchTerm.toLowerCase();
-    displayOrders = displayOrders.filter(o => {
-      const idStr = (o.order_id_custom || o.order_number || o.id || '').toString().toLowerCase();
-      const nameStr = (o.customerName || '').toLowerCase();
-      const phoneStr = (o.customerPhone || '').toLowerCase();
-      return idStr.includes(term) || nameStr.includes(term) || phoneStr.includes(term);
-    });
-  }
+  const { cancelled: cancelledOrders } = partitionOrdersByTab(orders);
+  const displayOrders = getFilteredOrders(orders, {
+    activeTab,
+    dateFilter,
+    customDateStart,
+    customDateEnd,
+    searchTerm,
+  });
 
   const openModal = (order, editMode = false) => {
     setLogistics(null);
@@ -182,121 +131,57 @@ const Orders = () => {
     setShippingOrder(null);
   };
 
-  const getDisplayId = (order) => {
-    if (!order) return '';
-    // Prioridad 1: Usar el ID ya guardado en la columna personalizada
-    if (order.order_id_custom) return order.order_id_custom;
-    
-    // Prioridad 2: Si tiene order_number, formatearlo al vuelo con el nuevo estándar (Retrocompatibilidad visual)
-    if (order.order_number) {
-      return String(order.order_number).startsWith('JBS') 
-        ? order.order_number 
-        : `JBS-${String(order.order_number).padStart(5, '0')}`;
-    }
-    
-    // Fallback: Si no hay nada, mostrar los primeros caracteres del ID único o N/A
-    return (order.id && typeof order.id === 'string' && order.id.includes('-')) 
-      ? order.id.split('-')[0].toUpperCase() 
-      : (order.id || 'N/A');
-  };
-
-  // --- CALCULATION LOGIC ---
-  const calculateTotalItems = (items) => {
-    if (!items) return 0;
-    return items.reduce((acc, item) => acc + (item.quantity * Number(item.price ?? (item.product.discountPrice || item.product.sellingPrice))), 0);
-  };
-
-  const getDeliveryCost = (methodId) => {
-    if (!methodId) return 0;
-    const method = deliveryMethods.find(m => m.id === methodId);
-    return method ? Number(method.cost) : 0;
-  };
-
-  const getDeliveryName = (methodId) => {
-    if (!methodId) return '';
-    const method = deliveryMethods.find(m => m.id === methodId);
-    return method ? method.name : '';
-  };
-
-  const calculateTotal = (items, methodId, coupon = null, adminDiscVal = 0, adminDiscType = 'fixed') => {
-    const sub = calculateTotalItems(items);
-    let couponDiscount = 0;
-    if (coupon) {
-      if (coupon.discountType === 'percentage') couponDiscount = sub * (coupon.discountValue / 100);
-      else couponDiscount = coupon.discountValue;
-    }
-
-    let adminDiscount = 0;
-    const val = Number(adminDiscVal || 0);
-    if (adminDiscType === 'percentage') adminDiscount = sub * (val / 100);
-    else adminDiscount = val;
-
-    const totalDiscount = couponDiscount + adminDiscount;
-
-    return {
-      subtotal: sub,
-      discountAmount: couponDiscount,
-      adminDiscountAmount: adminDiscount,
-      total: Math.max(0, sub - totalDiscount) + getDeliveryCost(methodId)
-    };
-  };
-
-  // --- ITEM EDITING LOGIC ---
   const handleItemQuantityChange = (idx, newQuantity) => {
     if (newQuantity < 1) return;
     const newItems = [...editedOrder.items];
     newItems[idx] = { ...newItems[idx], quantity: Number(newQuantity) };
-    
-    const calc = calculateTotal(newItems, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
+    const calc = calculateOrderTotals(newItems, editedOrder.deliveryMethodId, deliveryMethods, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
     setEditedOrder({ ...editedOrder, items: newItems, subtotal: calc.subtotal, discountAmount: calc.discountAmount, adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
   };
 
   const handleRemoveItem = (idx) => {
     const newItems = [...editedOrder.items];
     newItems.splice(idx, 1);
-    
-    const calc = calculateTotal(newItems, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
+    const calc = calculateOrderTotals(newItems, editedOrder.deliveryMethodId, deliveryMethods, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
     setEditedOrder({ ...editedOrder, items: newItems, subtotal: calc.subtotal, discountAmount: calc.discountAmount, adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
   };
 
   const handleAddItem = () => {
     if (!productToAdd) return;
-    
-    const product = products.find(p => p.id === productToAdd);
+    const product = products.find((p) => p.id === productToAdd);
     if (!product) return;
-    
-    const existingIdx = editedOrder.items.findIndex(item => item.product.id === product.id);
+
+    const existingIdx = editedOrder.items.findIndex((item) => item.product.id === product.id);
     const newItems = [...editedOrder.items];
-    
     if (existingIdx >= 0) {
       newItems[existingIdx] = { ...newItems[existingIdx], quantity: Number(newItems[existingIdx].quantity) + 1 };
     } else {
-      newItems.push({ product: product, quantity: 1 });
+      newItems.push({ product, quantity: 1 });
     }
-    
-    const calc = calculateTotal(newItems, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
-    
+    const calc = calculateOrderTotals(newItems, editedOrder.deliveryMethodId, deliveryMethods, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
     setEditedOrder({ ...editedOrder, items: newItems, subtotal: calc.subtotal, discountAmount: calc.discountAmount, adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
     setProductToAdd('');
   };
 
   const handleDeliveryChange = (methodId) => {
-    const calc = calculateTotal(editedOrder.items, methodId, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
+    const calc = calculateOrderTotals(editedOrder.items, methodId, deliveryMethods, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType);
     setEditedOrder({ ...editedOrder, deliveryMethodId: methodId, total: calc.total });
   };
 
   const handleShippingDeliveryChange = (methodId) => {
-    const calc = calculateTotal(shippingOrder.items, methodId, shippingOrder.coupon, shippingOrder.adminDiscountValue, shippingOrder.adminDiscountType);
+    const calc = calculateOrderTotals(shippingOrder.items, methodId, deliveryMethods, shippingOrder.coupon, shippingOrder.adminDiscountValue, shippingOrder.adminDiscountType);
     setShippingOrder({ ...shippingOrder, deliveryMethodId: methodId, total: calc.total });
   };
-  // --------------------------
 
   // El estado visible solo cambia cuando PostgreSQL confirma la transacción.
   const persistOrder = async (order, patch) => {
     if (savingOrder) return false;
-    if (patch.status === 'Cancelado' && order.status !== 'Cancelado' &&
-        !confirm('¿Cancelar el pedido y ajustar las existencias?')) {
-      const reset = current => current?.id === order.id ? { ...current, status: order.status } : current;
+    if (
+      patch.status === 'Cancelado' &&
+      order.status !== 'Cancelado' &&
+      !confirm('¿Cancelar el pedido y ajustar las existencias?')
+    ) {
+      const reset = (current) => (current?.id === order.id ? { ...current, status: order.status } : current);
       setEditedOrder(reset);
       setShippingOrder(reset);
       return false;
@@ -305,16 +190,15 @@ const Orders = () => {
     setSavingOrder(true);
     try {
       const saved = await orderRepository.updateAtomic(order, patch);
-      setOrders(list => list.map(item => item.id === saved.id ? saved : item));
-      setSelectedOrder(current => current?.id === saved.id ? saved : current);
+      setOrders((list) => list.map((item) => (item.id === saved.id ? saved : item)));
+      setSelectedOrder((current) => (current?.id === saved.id ? saved : current));
       await loadData();
       return true;
     } catch (err) {
-      // Una respuesta perdida puede corresponder a una operación ya confirmada.
       const fresh = await db.getAll('orders').catch(() => null);
-      const latest = fresh?.find(item => item.id === order.id);
+      const latest = fresh?.find((item) => item.id === order.id);
       if (latest) {
-        setSelectedOrder(current => current?.id === latest.id ? latest : current);
+        setSelectedOrder((current) => (current?.id === latest.id ? latest : current));
         if (latest.inventory_revision !== order.inventory_revision) {
           setLogistics(null);
           setIsEditing(false);
@@ -322,8 +206,7 @@ const Orders = () => {
         }
       }
       await loadData();
-      alert(err.code === 'P0001' ? err.message :
-        'No se pudo confirmar el cambio. Revisa el pedido antes de reintentar.');
+      alert(err.code === 'P0001' ? err.message : 'No se pudo confirmar el cambio. Revisa el pedido antes de reintentar.');
       return false;
     } finally {
       setSavingOrder(false);
@@ -332,11 +215,16 @@ const Orders = () => {
 
   const saveShippingInfo = async () => {
     const { deliveryMethodId, shippingCompany, trackingNumber, status } = shippingOrder;
-    const original = orders.find(o => o.id === shippingOrder.id);
+    const original = orders.find((o) => o.id === shippingOrder.id);
     if (!original) return;
-    if (await persistOrder({ ...shippingOrder, status: original.status }, {
-      deliveryMethodId: deliveryMethodId || null, shippingCompany, trackingNumber, status
-    })) closeShippingModal();
+    if (
+      await persistOrder(
+        { ...shippingOrder, status: original.status },
+        { deliveryMethodId: deliveryMethodId || null, shippingCompany, trackingNumber, status }
+      )
+    ) {
+      closeShippingModal();
+    }
   };
 
   const saveOrder = async () => {
@@ -355,24 +243,31 @@ const Orders = () => {
       alert('El pedido debe contener productos.');
       return;
     }
-    const { customerName, customerEmail, customerPhone, customerAddress, paymentMethod,
-      deliveryMethodId, status, shippingCompany, trackingNumber, items, adminDiscountValue, adminDiscountType } = editedOrder;
+    const {
+      customerName, customerEmail, customerPhone, customerAddress, paymentMethod,
+      deliveryMethodId, status, shippingCompany, trackingNumber, items, adminDiscountValue, adminDiscountType,
+    } = editedOrder;
     const saved = await persistOrder(selectedOrder, {
       customerName, customerEmail, customerPhone, customerAddress, paymentMethod,
       deliveryMethodId: deliveryMethodId || null, status, shippingCompany, trackingNumber,
-      items: items.map(item => ({ id: item.product.id, quantity: item.quantity })),
-      adminDiscountValue, adminDiscountType
+      items: items.map((item) => ({ id: item.product.id, quantity: item.quantity })),
+      adminDiscountValue, adminDiscountType,
     });
     if (saved) setIsEditing(false);
   };
 
-  const handleCancelOrder = order => persistOrder(order, { status: 'Cancelado' });
+  const saveLogistics = async () => {
+    if (logistics && (await persistOrder(selectedOrder, logistics))) setLogistics(null);
+  };
+
+  const handleCancelOrder = (order) => persistOrder(order, { status: 'Cancelado' });
 
   const changeTrash = async (order, action) => {
     if (savingOrder || order.status !== 'Cancelado') return;
-    const message = action === 'archive'
-      ? '¿Mover este pedido cancelado a la papelera?'
-      : '¿Eliminar este registro permanentemente? Esta acción no se puede deshacer.';
+    const message =
+      action === 'archive'
+        ? '¿Mover este pedido cancelado a la papelera?'
+        : '¿Eliminar este registro permanentemente? Esta acción no se puede deshacer.';
     if (!confirm(message)) return;
     setSavingOrder(true);
     try {
@@ -389,11 +284,8 @@ const Orders = () => {
   const openLayawayModal = (layaway, editMode = false) => {
     setSelectedLayaway(layaway);
     setEditedLayaway({ ...layaway });
-    if (editMode) {
-      setLayawayEditModalOpen(true);
-    } else {
-      setLayawayModalOpen(true);
-    }
+    if (editMode) setLayawayEditModalOpen(true);
+    else setLayawayModalOpen(true);
   };
 
   const closeLayawayModal = () => {
@@ -417,7 +309,6 @@ const Orders = () => {
     }
   };
 
-
   const handleUpdateLayawayItemQty = async (item, delta) => {
     try {
       const newQty = item.quantity_reserved + delta;
@@ -426,14 +317,9 @@ const Orders = () => {
         return;
       }
       await layawayRepository.updateLayawayItemQty(item.id, newQty);
-      
-      // Update local state without full reload if possible, or just full reload
       await loadData();
-      
-      // Update selectedLayaway so modal refreshes
       const updatedLays = await layawayRepository.getLayaways();
-      const updatedLayaway = updatedLays.find(l => l.id === selectedLayaway.id);
-      setSelectedLayaway(updatedLayaway);
+      setSelectedLayaway(updatedLays.find((l) => l.id === selectedLayaway.id));
     } catch (err) {
       console.error('Error actualizando cantidad:', err);
       alert('Error actualizando cantidad: ' + (err.message || 'Desconocido'));
@@ -450,7 +336,7 @@ const Orders = () => {
         await layawayRepository.removeLayawayItem(item.id);
         await loadData();
         const updatedLays = await layawayRepository.getLayaways();
-        setSelectedLayaway(updatedLays.find(l => l.id === selectedLayaway.id));
+        setSelectedLayaway(updatedLays.find((l) => l.id === selectedLayaway.id));
       } catch (err) {
         console.error('Error eliminando artículo:', err);
         alert('Error eliminando artículo: ' + (err.message || 'Desconocido'));
@@ -462,41 +348,37 @@ const Orders = () => {
     if (window.confirm(`¿Estás seguro de que deseas eliminar permanentemente el apartado ${code}? Esta acción no se puede deshacer.`)) {
       try {
         await deleteLayaway(layawayId);
-        setLayaways(prev => prev.filter(l => l.id !== layawayId));
-        alert("Apartado eliminado correctamente");
+        setLayaways((prev) => prev.filter((l) => l.id !== layawayId));
+        alert('Apartado eliminado correctamente');
       } catch (error) {
         console.error(error);
-        alert("Error al eliminar");
+        alert('Error al eliminar');
       }
     }
   };
 
   const handleAddLayawayItem = async (productId) => {
-    // Verificar si ya existe
-    const exists = selectedLayaway.layaway_items?.find(i => i.product_id === productId);
+    const exists = selectedLayaway.layaway_items?.find((i) => i.product_id === productId);
     if (exists) {
       handleUpdateLayawayItemQty(exists, 1);
       return;
     }
-
     try {
       await layawayRepository.addLayawayItem(selectedLayaway.id, productId, 1);
       await loadData();
       const updatedLays = await layawayRepository.getLayaways();
-      setSelectedLayaway(updatedLays.find(l => l.id === selectedLayaway.id));
+      setSelectedLayaway(updatedLays.find((l) => l.id === selectedLayaway.id));
     } catch (err) {
       console.error('Error añadiendo artículo:', err);
       alert('Error añadiendo artículo: ' + (err.message || 'Desconocido'));
     }
   };
 
-  // Funciones del Modal de Pedido
-
   const saveLayawayEdit = async () => {
     try {
-        await layawayRepository.updateLayaway(editedLayaway.id, {
+      await layawayRepository.updateLayaway(editedLayaway.id, {
         event_name: editedLayaway.event_name,
-        event_date: editedLayaway.event_date
+        event_date: editedLayaway.event_date,
       });
       await loadData();
       closeLayawayModal();
@@ -506,41 +388,10 @@ const Orders = () => {
     }
   };
 
-
-  const inputStyle = {
-    width: '100%',
-    background: 'rgba(0,0,0,0.2)', 
-    border: '1px solid var(--border-color)',
-    color: 'var(--text-primary)',
-    padding: '10px 12px',
-    borderRadius: '8px',
-    outline: 'none',
-    boxSizing: 'border-box'
-  };
-
-  const saveLogistics = async () => {
-    if (logistics && await persistOrder(selectedOrder, logistics)) setLogistics(null);
-  };
-
   const generatePDF = async (order) => {
     setIsExporting(true);
     try {
-      const jsPDF = (await import('jspdf')).default;
-      const { default: autoTable } = await import('jspdf-autotable');
-      const { doc, filename } = buildOrderInvoicePdfDoc(jsPDF, autoTable, order, {
-        getDisplayId,
-        getDeliveryName,
-        getDeliveryCost,
-      });
-
-      const pdfBlob = doc.output('blob');
-      const pdfUrl = URL.createObjectURL(pdfBlob);
-      const pdfLink = document.createElement('a');
-      pdfLink.href = pdfUrl;
-      pdfLink.download = filename;
-      document.body.appendChild(pdfLink);
-      pdfLink.click();
-      setTimeout(() => { document.body.removeChild(pdfLink); URL.revokeObjectURL(pdfUrl); }, 200);
+      await exportOrderInvoicePdf(order, deliveryMethods);
     } catch (err) {
       console.error('Error al generar PDF individual:', err);
       alert('Error al generar PDF: ' + err.message);
@@ -550,85 +401,20 @@ const Orders = () => {
   };
 
   const sendWhatsApp = (order) => {
-    if (!order.customerPhone) {
+    const url = buildWhatsAppOrderUrl(order, deliveryMethods);
+    if (!url) {
       alert('El cliente no tiene un número de teléfono registrado.');
       return;
     }
-    
-    let phone = order.customerPhone.replace(/\D/g, '');
-    if (!phone.startsWith('504') && phone.length === 8) {
-      phone = '504' + phone;
-    }
-    
-    const orderId = getDisplayId(order);
-    
-    let itemsText = '';
-    if (order.items && order.items.length > 0) {
-      itemsText = order.items.map(item => {
-        const price = Number(item.product?.discountPrice || item.product?.sellingPrice || 0);
-        return `*${item.product?.name || 'Producto'}*
-  Cant: ${item.quantity} x L. ${price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} = *L. ${(item.quantity * price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}*`;
-      }).join('\n\n');
-    } else {
-      itemsText = 'Sin detalle de artículos';
-    }
-
-    let deliveryText = '';
-    if (order.deliveryMethodId) {
-      deliveryText = `\n- Tipo: ${getDeliveryName(order.deliveryMethodId)} (L. ${getDeliveryCost(order.deliveryMethodId).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})})`;
-    }
-
-    let paymentInfo = '';
-    if (order.paymentMethod) {
-      paymentInfo = `\n- Pago: ${order.paymentMethod}`;
-    }
-
-    const messageText = `*Detalles del Pedido #${orderId}*
-
-*Cliente*
-- ${order.customerName}
-- ${order.customerEmail || 'N/A'}
-- ${order.customerPhone || 'N/A'}
-
-*Despacho*
-- ${order.customerAddress || 'N/A'}${deliveryText}${paymentInfo}
-
-*Artículos*
-${itemsText}
-
-*Subtotal:* L. ${Number(calculateTotalItems(order.items)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountAmount || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}\n` : ''}${order.adminDiscountValue > 0 ? `*Descuento Admin:* - L. ${calculateTotal(order.items, order.deliveryMethodId, order.coupon, order.adminDiscountValue, order.adminDiscountType).adminDiscountAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}\n` : ''}*Envío:* L. ${getDeliveryCost(order.deliveryMethodId).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-*Total a Pagar:* L. ${Number(order.total).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-
-*Estado del Pedido:* ${order.status}`;
-
-    const message = encodeURIComponent(messageText);
-    
-    window.open(`https://wa.me/${phone}?text=${message}`, '_blank');
+    window.open(url, '_blank');
   };
 
   const exportToExcel = async () => {
     if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
     setIsExporting(true);
     try {
-      const XLSX = await import('xlsx');
-      const { workbook, filename } = buildOrdersWorkbook(XLSX, displayOrders, {
-        activeTab,
-        getDisplayId,
-        getDeliveryName,
-        getDeliveryCost,
-      });
-
-      const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-      const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
-    } catch(err) {
+      await exportOrdersExcel(displayOrders, activeTab, deliveryMethods);
+    } catch (err) {
       console.error('Error exportando Excel:', err);
       alert('Error al exportar Excel: ' + err.message);
     } finally {
@@ -637,28 +423,11 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
   };
 
   const exportToPDFReport = async () => {
+    if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
+    setIsExporting(true);
     try {
-      if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
-      setIsExporting(true);
-
-      const jsPDF = (await import('jspdf')).default;
-      const { default: autoTable } = await import('jspdf-autotable');
-      const { doc, filename } = buildOrdersReportPdfDoc(jsPDF, autoTable, displayOrders, {
-        activeTab,
-        getDisplayId,
-        getDeliveryName,
-        getDeliveryCost,
-      });
-
-      const pdfBlob = doc.output('blob');
-      const url = URL.createObjectURL(pdfBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
-    } catch(err) {
+      await exportOrdersReportPdf(displayOrders, activeTab, deliveryMethods);
+    } catch (err) {
       console.error('Error exportando PDF:', err);
       alert('Error al exportar PDF: ' + err.message);
     } finally {
@@ -667,49 +436,9 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
   };
 
   const exportToWord = () => {
+    if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
     try {
-      if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
-      const tabLabel = { all:'TODOS', active:'ACTIVOS', shipped:'ENVIADOS', completed:'COMPLETADOS', cancelled:'CANCELADOS', deleted:'ELIMINADOS' }[activeTab] || activeTab.toUpperCase();
-
-      const htmlContent = `
-        <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-        <head><meta charset='utf-8'><title>Reporte de Pedidos</title></head>
-        <body>
-          <h2>Reporte de Pedidos &mdash; ${tabLabel}</h2>
-          <p>Generado: ${new Date().toLocaleString()} | Total: ${displayOrders.length} pedidos</p>
-          <table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%;font-family:sans-serif;font-size:12px;">
-            <thead>
-              <tr style="background-color:#22C1C3;color:white;">
-                <th>ID Pedido</th><th>Cliente</th><th>Tel&eacute;fono</th>
-                <th>Fecha</th><th>Hora</th><th>Estado</th><th>Env&iacute;o</th><th>Pago</th><th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${displayOrders.map((order, i) => `
-                <tr style="background-color:${i % 2 === 0 ? '#f9f9f9' : '#ffffff'}">
-                  <td>${getDisplayId(order)}</td>
-                  <td>${order.customerName || ''}</td>
-                  <td>${order.customerPhone || 'N/A'}</td>
-                  <td>${new Date(order.date).toLocaleDateString()}</td>
-                  <td>${new Date(order.date).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</td>
-                  <td style="font-weight:bold;">${order.status || ''}</td>
-                  <td>${getDeliveryName(order.deliveryMethodId) || 'N/A'}</td>
-                  <td>${order.paymentMethod || 'N/A'}</td>
-                  <td style="color:green;font-weight:bold;">L. ${Number(order.total || 0).toLocaleString('en-US', {minimumFractionDigits:2,maximumFractionDigits:2})}</td>
-                </tr>`).join('')}
-            </tbody>
-          </table>
-        </body>
-        </html>`;
-
-      const blob = new Blob(['\ufeff', htmlContent], { type: 'application/msword' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Reporte_Pedidos_${tabLabel}_${new Date().toISOString().split('T')[0]}.doc`;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
+      exportOrdersWord(displayOrders, activeTab, deliveryMethods);
     } catch (e) {
       console.error('Error al exportar a Word:', e);
     }
@@ -748,803 +477,88 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
 
       <div className="products-content glass-panel" style={{ padding: '24px' }}>
         {activeTab === 'layaways' ? (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th style={{ whiteSpace: 'nowrap' }}>Código</th>
-                  <th>Creador / Contacto</th>
-                  <th>Ocasión / Fecha</th>
-                  <th>Total Apartado</th>
-                  <th>Progreso</th>
-                  <th>Estado</th>
-                  <th>Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {layaways.map(layaway => {
-                   // calculate total and progress
-                   let totalAmount = 0;
-                   let totalReserved = 0;
-                   let totalBought = 0;
-                   if (layaway.layaway_items) {
-                     layaway.layaway_items.forEach(i => {
-                       const price = Number(i.products?.sellingPrice || 0);
-                       totalAmount += price * i.quantity_reserved;
-                       totalReserved += i.quantity_reserved;
-                       totalBought += i.quantity_bought;
-                     });
-                   }
-                   const progressPercent = totalReserved > 0 ? Math.round((totalBought / totalReserved) * 100) : 0;
-                   
-                   return (
-                  <tr key={layaway.id}>
-                    <td data-label="Código" className="text-secondary" style={{ whiteSpace: 'nowrap', fontWeight: 'bold', color: 'var(--accent-primary)' }}>{layaway.code}</td>
-                    <td data-label="Creador / Contacto" style={{color: 'var(--text-primary)'}}>
-                      <div style={{fontWeight: 600}}>{layaway.customer_name}</div>
-                      <div style={{fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '4px'}}>
-                        {layaway.customer_email} {layaway.customer_phone ? `| 📞 ${layaway.customer_phone}` : ''}
-                      </div>
-                    </td>
-                    <td data-label="Ocasión / Fecha">
-                      <div style={{fontWeight: 600}}>{layaway.event_name || 'Sin especificar'}</div>
-                      <div style={{fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '4px'}}>
-                        {layaway.event_date ? new Date(layaway.event_date).toLocaleDateString() : 'N/A'}
-                      </div>
-                    </td>
-                    <td data-label="Total Apartado" className="highlight-price" style={{ whiteSpace: 'nowrap' }}>
-                      L. {totalAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                    </td>
-                    <td data-label="Progreso">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div style={{ flex: 1, height: '8px', background: 'rgba(0,0,0,0.1)', borderRadius: '4px', overflow: 'hidden' }}>
-                          <div style={{ width: `${progressPercent}%`, height: '100%', background: progressPercent === 100 ? 'var(--success)' : progressPercent > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)' }}></div>
-                        </div>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>{totalBought}/{totalReserved}</span>
-                      </div>
-                    </td>
-                    <td data-label="Estado">
-                      <span className={`badge ${layaway.status === 'Completado' ? 'badge-success' : layaway.status === 'cancelled' ? 'badge-danger' : 'badge-warning'}`}>
-                        {layaway.status === 'active' ? 'Activo' : layaway.status === 'cancelled' ? 'Cancelado' : layaway.status || 'Activo'}
-                      </span>
-                    </td>
-                    <td data-label="Acciones" className="actions-cell">
-                      <button className="btn-icon" title="Ver Detalle" onClick={() => openLayawayModal(layaway, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                      <button
-                        className="action-btn delete-btn"
-                        title="Eliminar Apartado"
-                        onClick={() => handleDeleteLayaway(layaway.id, layaway.code)}
-                        style={{
-                          backgroundColor: '#fee2e2',
-                          color: '#ef4444',
-                          border: 'none',
-                          borderRadius: '8px',
-                          padding: '8px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          marginLeft: '6px'
-                        }}
-                      >
-                        <Trash2 size={18}/>
-                      </button>
-                      {layaway.status !== 'cancelled' && (
-                        <>
-                          <button className="btn-icon" title="Editar" onClick={() => openLayawayModal(layaway, true)}><Edit size={20} strokeWidth={2.5} /></button>
-                          <button className="btn-icon cancel-btn" title="Cancelar Apartado" onClick={() => handleCancelLayaway(layaway)}><XCircle size={20} strokeWidth={2.5} /></button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                )})}
-                {layaways.length === 0 && (
-                  <tr>
-                    <td colSpan="7" className="empty-state">No hay apartados o listas de regalos registradas.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          <LayawaysTable
+            layaways={layaways}
+            onOpenLayawayModal={openLayawayModal}
+            onDeleteLayaway={handleDeleteLayaway}
+            onCancelLayaway={handleCancelLayaway}
+          />
         ) : (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th style={{ whiteSpace: 'nowrap' }}>ID Pedido</th>
-                <th>Cliente</th>
-                <th style={{ whiteSpace: 'nowrap' }}>Fecha</th>
-                <th style={{ whiteSpace: 'nowrap' }}>Hora</th>
-                <th>Total</th>
-                <th>Estado</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {displayOrders.map(order => (
-                <tr key={order.id} style={{ opacity: order.isDeleted ? 0.7 : 1 }}>
-                  <td data-label="ID Pedido" className="text-secondary" style={{ whiteSpace: 'nowrap', fontWeight: 'bold', color: 'var(--accent-primary)' }}>{getDisplayId(order)}</td>
-                  <td data-label="Cliente" style={{color: 'var(--text-primary)'}}>
-                    <div style={{fontWeight: 600}}>{order.customerName}</div>
-                    {(order.customerEmail || order.customerPhone) && (
-                      <div style={{fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '4px'}}>
-                        {order.customerEmail ? order.customerEmail : ''} {order.customerPhone ? `| 📞 ${order.customerPhone}` : ''}
-                      </div>
-                    )}
-                    {order.customerAddress && (
-                      <div style={{fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px'}}>
-                        📍 {order.customerAddress}
-                      </div>
-                    )}
-                  </td>
-                  <td data-label="Fecha" style={{ whiteSpace: 'nowrap' }}>{new Date(order.date).toLocaleDateString()}</td>
-                  <td data-label="Hora" style={{ whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{new Date(order.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</td>
-                  <td data-label="Total" className="highlight-price" style={{ whiteSpace: 'nowrap' }}>L. {Number(order.total).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                  <td data-label="Estado">
-                    {order.isDeleted ? (
-                      <span className="badge badge-danger">Eliminado</span>
-                    ) : (
-                      <span className={`badge ${order.status === 'Completado' ? 'badge-success' : 
-                                              order.status === 'Cancelado' ? 'badge-danger' : 'badge-warning'}`}>
-                        {order.status}
-                      </span>
-                    )}
-                  </td>
-                  <td data-label="Acciones" className="actions-cell">
-                    {activeTab !== 'deleted' && activeTab !== 'cancelled' ? (
-                      <>
-                        {order.status !== 'Cancelado' && !order.isDeleted && (
-                          <button className="btn-icon cancel-btn" title="Cancelar pedido" disabled={savingOrder} onClick={() => handleCancelOrder(order)}><XCircle size={20} strokeWidth={2.5} /></button>
-                        )}
-                        <button className="btn-icon" title="Logística" onClick={() => openShippingModal(order)}><Truck size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon" title="Editar" onClick={() => openModal(order, true)}><Edit size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon" title="PDF" onClick={() => generatePDF(order)}><Download size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon" title="WhatsApp" onClick={() => sendWhatsApp(order)}><Send size={20} strokeWidth={2.5} /></button>
-                        {order.status === 'Cancelado' && <button className="btn-icon danger" title="Mover a papelera" disabled={savingOrder} onClick={() => changeTrash(order, 'archive')}><Trash2 size={20} strokeWidth={2.5} /></button>}
-                      </>
-                    ) : activeTab === 'cancelled' ? (
-                      <>
-                        <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Mover a papelera" disabled={savingOrder} onClick={() => changeTrash(order, 'archive')}><Trash2 size={20} strokeWidth={2.5} /></button>
-                      </>
-                    ) : (
-                      <>
-                        <button className="btn-icon" title="Ver" onClick={() => openModal(order, false)}><Eye size={20} strokeWidth={2.5} /></button>
-                        <button className="btn-icon danger" title="Eliminar permanentemente" disabled={savingOrder || order.status !== 'Cancelado'} onClick={() => changeTrash(order, 'purge')}><Trash2 size={20} strokeWidth={2.5} /></button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {displayOrders.length === 0 && (
-                <tr>
-                  <td colSpan="7" className="empty-state">
-                    {activeTab === 'all' ? (dateFilter !== 'all' ? 'No hay pedidos en el período seleccionado.' : 'No hay pedidos registrados.') :
-                     activeTab === 'active' ? 'No hay pedidos activos.' : 
-                     activeTab === 'shipped' ? 'No hay pedidos enviados en curso.' :
-                     activeTab === 'completed' ? 'No hay pedidos completados recientes.' :
-                     activeTab === 'cancelled' ? 'No hay pedidos cancelados.' :
-                     'No hay pedidos eliminados en el registro.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+          <OrdersTable
+            displayOrders={displayOrders}
+            activeTab={activeTab}
+            dateFilter={dateFilter}
+            savingOrder={savingOrder}
+            onCancelOrder={handleCancelOrder}
+            onOpenShippingModal={openShippingModal}
+            onOpenModal={openModal}
+            onGeneratePDF={generatePDF}
+            onSendWhatsApp={sendWhatsApp}
+            onChangeTrash={changeTrash}
+          />
         )}
       </div>
 
-      {/* --- SHIPPING QUICK DISPATCH MODAL --- */}
       {shippingModalOpen && shippingOrder && (
-        <div className="modal-overlay" onClick={closeShippingModal} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', zIndex: 1000 }}>
-          <div 
-            className="modal-content glass-panel" 
-            onClick={e => e.stopPropagation()} 
-            style={{ 
-              width: '100%',
-              maxWidth: '500px', 
-              display: 'flex', 
-              flexDirection: 'column', 
-              padding: 0,
-              overflow: 'hidden' 
-            }}
-          >
-            {/* Header */}
-            <div className="modal-header" style={{ padding: '20px 24px 16px', borderBottom: '1px solid var(--border-color)', margin: 0, flexShrink: 0, background: 'var(--bg-tertiary)' }}>
-              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                <h2 style={{margin: 0, display: 'flex', alignItems: 'center', gap: '8px'}}>
-                  <Truck size={24} style={{color: 'var(--accent-primary)'}}/> 
-                  Gestión Rápida de Despacho
-                </h2>
-                <button className="btn-icon" onClick={closeShippingModal}><X /></button>
-              </div>
-              <p style={{margin: '8px 0 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem'}}>Pedido #{shippingOrder.id.split('_')[2] || shippingOrder.id} - {shippingOrder.customerName}</p>
-            </div>
-            
-            {/* Body */}
-            <div className="modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '20px', overflowY: 'auto', flex: 1, padding: '24px' }}>
-              <div>
-                <label style={{display: 'block', marginBottom: '8px', color: 'var(--text-secondary)', fontSize: '0.95rem'}}>🚚 Cambiar Método de Envío</label>
-                <select 
-                  style={inputStyle}
-                  value={shippingOrder.deliveryMethodId || ''}
-                  onChange={e => handleShippingDeliveryChange(e.target.value)}
-                >
-                  <option value="">-- Sin Servicio de Envío --</option>
-                  {deliveryMethods.map(m => (
-                    <option key={m.id} value={m.id}>{m.name} (+L. {Number(m.cost).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})})</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label style={{display: 'block', marginBottom: '8px', color: 'var(--text-secondary)', fontSize: '0.95rem'}}>🏢 Empresa de Transporte (Opcional)</label>
-                <input 
-                  type="text"
-                  style={inputStyle}
-                  placeholder="Ej. CAEX, DHL, Rápidos..."
-                  value={shippingOrder.shippingCompany || ''}
-                  onChange={(e) => setShippingOrder({...shippingOrder, shippingCompany: e.target.value})}
-                />
-              </div>
-
-              <div>
-                <label style={{display: 'block', marginBottom: '8px', color: 'var(--text-secondary)', fontSize: '0.95rem'}}>#️⃣ Número de Guía (Tracking)</label>
-                <input 
-                  type="text"
-                  style={inputStyle}
-                  placeholder="Ej. TRK-12345678"
-                  value={shippingOrder.trackingNumber || ''}
-                  onChange={(e) => setShippingOrder({...shippingOrder, trackingNumber: e.target.value})}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Estado Actual</label>
-                <select 
-                  value={shippingOrder.status} 
-                  onChange={(e) => setShippingOrder({ ...shippingOrder, status: e.target.value })}
-                  style={inputStyle}
-                >
-                  <StatusOptions current={orders.find(o => o.id === shippingOrder.id)?.status} statuses={orderStatuses} />
-                </select>
-              </div>
-              
-              <div style={{textAlign: 'right', marginTop: '8px', color: 'var(--text-secondary)'}}>
-                Total Factura: <strong style={{color: 'var(--success)'}}>L. {Number(shippingOrder.total).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</strong>
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="modal-actions" style={{ padding: '16px 24px', borderTop: '1px solid var(--border-color)', background: 'var(--bg-tertiary)', flexShrink: 0, margin: 0, display: 'flex', gap: '16px' }}>
-              <button className="btn-secondary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeShippingModal}>Cancelar</button>
-              <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder} onClick={saveShippingInfo}>
-                <Save size={20} style={{marginRight: '8px'}} /> Guardar
-              </button>
-            </div>
-          </div>
-        </div>
+        <ShippingQuickModal
+          shippingOrder={shippingOrder}
+          orders={orders}
+          deliveryMethods={deliveryMethods}
+          orderStatuses={orderStatuses}
+          savingOrder={savingOrder}
+          onClose={closeShippingModal}
+          onChangeDelivery={handleShippingDeliveryChange}
+          onChangeField={(field, value) => setShippingOrder({ ...shippingOrder, [field]: value })}
+          onSave={saveShippingInfo}
+        />
       )}
 
-      {/* --- FULL EDIT MODAL FOR SCROLLING --- */}
       {isModalOpen && (selectedOrder || editedOrder) && (
-        <div className="modal-overlay" onClick={closeModal} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
-          <div 
-            className="modal-content glass-panel" 
-            onClick={e => e.stopPropagation()} 
-            style={{ 
-              maxHeight: '90vh', 
-              width: '100%',
-              maxWidth: '800px',
-              display: 'flex', 
-              flexDirection: 'column', 
-              padding: 0, 
-              overflow: 'hidden' 
-            }}
-          >
-            {/* FIXED HEADER */}
-            <div className="modal-header" style={{ padding: '24px 24px 16px', borderBottom: '1px solid var(--border-color)', margin: 0, flexShrink: 0 }}>
-              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%'}}>
-                <h2 style={{margin: 0, flex: 1}}>
-                  {isEditing ? 'Editar Pedido' : 'Detalles del Pedido'} <span style={{fontSize: '1rem', color: 'var(--text-secondary)'}}>#{ (editedOrder || selectedOrder).id.split('_')[2] || (editedOrder || selectedOrder).id }</span>
-                </h2>
-                <button className="btn-icon" onClick={closeModal} style={{ marginLeft: '16px' }}><X /></button>
-              </div>
-            </div>
-            
-            {/* SCROLLABLE BODY */}
-            <div className="modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '24px', overflowY: 'auto', flex: 1, padding: '24px' }}>
-              <div className="order-summary-grid" style={{display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '24px'}}>
-                <div>
-                  <h4 style={{marginBottom: '12px', color: 'var(--text-secondary)'}}>Cliente</h4>
-                  {isEditing ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <input 
-                        style={inputStyle}
-                        placeholder="Nombre completo"
-                        value={editedOrder.customerName || ''}
-                        onChange={e => setEditedOrder({...editedOrder, customerName: e.target.value})}
-                      />
-                      <input 
-                        style={inputStyle}
-                        placeholder="Correo electrónico"
-                        type="email"
-                        value={editedOrder.customerEmail || ''}
-                        onChange={e => setEditedOrder({...editedOrder, customerEmail: e.target.value})}
-                      />
-                      <input 
-                        style={inputStyle}
-                        placeholder="Teléfono (ej. 98927803)"
-                        value={editedOrder.customerPhone || ''}
-                        onChange={e => setEditedOrder({...editedOrder, customerPhone: e.target.value})}
-                      />
-                    </div>
-                  ) : (
-                    <div style={{background: 'rgba(0,0,0,0.1)', padding: '16px', borderRadius: '12px'}}>
-                      <p style={{margin: '0 0 8px 0', fontWeight: 600, fontSize: '1.1rem'}}>{selectedOrder.customerName}</p>
-                      <p style={{margin: '0 0 4px 0', fontSize: '0.95rem', color: 'var(--text-secondary)'}}>✉️ {selectedOrder.customerEmail || 'No especificado'}</p>
-                      <p style={{margin: '0 0 0 0', fontSize: '0.95rem', color: 'var(--text-secondary)'}}>📞 {selectedOrder.customerPhone || 'N/A'}</p>
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <h4 style={{marginBottom: '12px', color: 'var(--text-secondary)'}}>Despacho</h4>
-                  {isEditing ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <textarea 
-                        style={{...inputStyle, resize: 'vertical'}}
-                        placeholder="Dirección de envío completa"
-                        rows="2"
-                        value={editedOrder.customerAddress || ''}
-                        onChange={e => setEditedOrder({...editedOrder, customerAddress: e.target.value})}
-                      />
-                      <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px'}}>
-                        <div>
-                          <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>🚚 Tipo de Envío</span>
-                          <select 
-                            style={{...inputStyle, marginTop: '4px'}}
-                            value={editedOrder.deliveryMethodId || ''}
-                            onChange={e => handleDeliveryChange(e.target.value)}
-                          >
-                            <option value="">Seleccionar Envío</option>
-                            {deliveryMethods.map(m => (
-                              <option key={m.id} value={m.id}>{m.name} (+L. {Number(m.cost).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})})</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>💳 Método de Pago</span>
-                          <select 
-                            style={{...inputStyle, marginTop: '4px'}}
-                            value={editedOrder.paymentMethod || ''}
-                            onChange={e => setEditedOrder({...editedOrder, paymentMethod: e.target.value})}
-                          >
-                            <option value="">Seleccionar Pago</option>
-                            {paymentMethods.map(m => (
-                              <option key={m.id} value={m.name}>{m.name}</option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{background: 'rgba(0,0,0,0.1)', padding: '16px', borderRadius: '12px'}}>
-                      <p style={{margin: '0 0 12px 0', fontSize: '0.95rem', lineHeight: '1.5', color: 'var(--text-primary)'}}>📍 {selectedOrder.customerAddress || 'No especificada'}</p>
-                      <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '12px'}}>
-                        {selectedOrder.deliveryMethodId && (
-                          <div>
-                            <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)'}}>🚚 ENVÍO:</span>
-                            <span style={{ fontWeight: 500, fontSize: '0.9rem' }}>{getDeliveryName(selectedOrder.deliveryMethodId)}</span>
-                          </div>
-                        )}
-                        {selectedOrder.paymentMethod && (
-                          <div>
-                            <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)'}}>💳 PAGO:</span>
-                            <span style={{ fontWeight: 500, fontSize: '0.9rem' }}>{selectedOrder.paymentMethod}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-              
-              <div style={{borderTop: '1px solid var(--border-color)', paddingTop: '24px'}}>
-                <h4 style={{marginBottom: '16px', color: 'var(--text-secondary)'}}>Artículos de la Factura</h4>
-                
-                {isEditing && (
-                  <div style={{display: 'flex', gap: '12px', marginBottom: '20px', background: 'var(--bg-tertiary)', padding: '16px', borderRadius: '12px', border: '1px solid var(--border-color)'}}>
-                    <select 
-                      style={{...inputStyle, flex: 1}}
-                      value={productToAdd}
-                      onChange={e => setProductToAdd(e.target.value)}
-                    >
-                      <option value="">-- Buscar artículos en el catálogo --</option>
-                      {products.filter(p => p.stock > 0).map(p => (
-                        <option key={p.id} value={p.id}>{p.name} (L. {Number(p.sellingPrice).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} - Stock: {p.stock})</option>
-                      ))}
-                    </select>
-                    <button className="btn-primary" type="button" onClick={handleAddItem} style={{padding: '0 24px'}}>Añadir Artículo</button>
-                  </div>
-                )}
-
-                {((isEditing ? editedOrder : selectedOrder).items || []).length > 0 ? (
-                  <ul style={{listStyle: 'none', padding: 0, margin: 0}}>
-                    {((isEditing ? editedOrder : selectedOrder).items || []).map((item, idx) => (
-                      <li key={idx} style={{display: 'flex', gap: '16px', alignItems: 'center', padding: '12px 0', borderBottom: '1px solid rgba(255,255,255,0.05)'}}>
-                        <img src={item.product?.imageUrl} alt={item.product?.name} style={{width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover'}}/>
-                        <div style={{flex: 1}}>
-                          <div style={{fontWeight: 500, fontSize: '1.05rem', marginBottom: '4px'}}>{item.product?.name || 'Producto Desconocido'}</div>
-                          
-                          {isEditing ? (
-                            <div style={{display: 'flex', alignItems: 'center', gap: '12px'}}>
-                              <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(0,0,0,0.2)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                                <button type="button" className="btn-icon" style={{width: 30, height: 30, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)'}} onClick={() => handleItemQuantityChange(idx, item.quantity - 1)}>-</button>
-                                <span style={{fontSize: '1rem', width: '30px', textAlign: 'center', fontWeight: 'bold'}}>{item.quantity}</span>
-                                <button type="button" className="btn-icon" style={{width: 30, height: 30, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)'}} onClick={() => handleItemQuantityChange(idx, item.quantity + 1)}>+</button>
-                              </div>
-                              <span style={{fontSize: '0.95rem', color: 'var(--text-secondary)'}}>x L. {Number(item.product?.discountPrice || item.product?.sellingPrice || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                            </div>
-                          ) : (
-                            <div style={{fontSize: '0.95rem', color: 'var(--text-secondary)'}}>Cant: <strong>{item.quantity}</strong> x L. {Number(item.product?.discountPrice || item.product?.sellingPrice || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
-                          )}
-
-                        </div>
-                        <div style={{fontWeight: 700, fontSize: '1.1rem', color: 'var(--accent-primary)'}}>
-                          L. {(Number(item.product?.discountPrice || item.product?.sellingPrice || 0) * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                        </div>
-                        {isEditing && (
-                          <button type="button" className="btn-icon danger" style={{marginLeft: '8px', background: 'rgba(231,76,60,0.1)'}} onClick={() => handleRemoveItem(idx)}>
-                            <Trash2 size={20} />
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div style={{padding: '32px', textAlign: 'center', background: 'var(--bg-tertiary)', borderRadius: '12px'}}>
-                    <p style={{fontStyle: 'italic', color: 'var(--text-secondary)', margin: 0}}>El pedido no contiene artículos en este momento.</p>
-                  </div>
-                )}
-                
-                <div style={{display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '24px', background: 'var(--bg-tertiary)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)'}}>
-                  <div style={{display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '1.05rem'}}>
-                    <span>Subtotal Artículos</span>
-                    <span style={{fontWeight: 500}}>L. {calculateTotalItems(isEditing ? editedOrder.items : selectedOrder.items).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                  </div>
-                  {((isEditing ? editedOrder : selectedOrder).coupon) && (
-                    <div style={{display: 'flex', justifyContent: 'space-between', color: 'var(--danger)', fontSize: '1.05rem'}}>
-                      <span>Cupón ({(isEditing ? editedOrder : selectedOrder).coupon.code})</span>
-                      <span style={{fontWeight: 500}}>- L. {Number((isEditing ? editedOrder : selectedOrder).discountAmount || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                    </div>
-                  )}
-
-                  {/* Manual Administrative Discount UI (Only in Edit Mode) */}
-                  {isEditing ? (
-                    <div style={{display: 'flex', flexDirection: 'column', gap: '10px', padding: '15px', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', border: '1px dashed var(--border-color)'}}>
-                      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                        <span style={{fontSize: '0.95rem', fontWeight: 600}}>Descuento Admin</span>
-                        <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
-                          <input 
-                            type="number" 
-                            step="0.01"
-                            value={editedOrder.adminDiscountValue || 0}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              const calc = calculateTotal(editedOrder.items, editedOrder.deliveryMethodId, editedOrder.coupon, val, editedOrder.adminDiscountType);
-                              setEditedOrder({ ...editedOrder, adminDiscountValue: val, adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
-                            }}
-                            style={{...inputStyle, width: '80px', padding: '6px 8px'}}
-                          />
-                          <div style={{display: 'flex', background: 'rgba(0,0,0,0.2)', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--border-color)'}}>
-                             <button 
-                               onClick={() => {
-                                 const calc = calculateTotal(editedOrder.items, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, 'fixed');
-                                 setEditedOrder({ ...editedOrder, adminDiscountType: 'fixed', adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
-                               }}
-                               style={{padding: '6px 12px', border: 'none', background: editedOrder.adminDiscountType === 'fixed' ? 'var(--accent-primary)' : 'transparent', color: 'white', cursor: 'pointer', fontSize: '0.85rem'}}
-                             >L.</button>
-                             <button 
-                               onClick={() => {
-                                 const calc = calculateTotal(editedOrder.items, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, 'percentage');
-                                 setEditedOrder({ ...editedOrder, adminDiscountType: 'percentage', adminDiscountAmount: calc.adminDiscountAmount, total: calc.total });
-                               }}
-                               style={{padding: '6px 12px', border: 'none', background: editedOrder.adminDiscountType === 'percentage' ? 'var(--accent-primary)' : 'transparent', color: 'white', cursor: 'pointer', fontSize: '0.85rem'}}
-                             >%</button>
-                          </div>
-                        </div>
-                      </div>
-                      {(editedOrder.adminDiscountValue > 0) && (
-                        <div style={{textAlign: 'right', color: 'var(--danger)', fontSize: '0.9rem', fontWeight: 600}}>
-                          - L. {Number(calculateTotal(editedOrder.items, editedOrder.deliveryMethodId, editedOrder.coupon, editedOrder.adminDiscountValue, editedOrder.adminDiscountType).adminDiscountAmount || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    (selectedOrder.adminDiscountValue > 0) && (
-                      <div style={{display: 'flex', justifyContent: 'space-between', color: 'var(--danger)', fontSize: '1.05rem'}}>
-                        <span>Descuento Especial {selectedOrder.adminDiscountType === 'percentage' ? `(${selectedOrder.adminDiscountValue}%)` : ''}</span>
-                        <span style={{fontWeight: 500}}>- L. {Number(calculateTotal(selectedOrder.items, selectedOrder.deliveryMethodId, selectedOrder.coupon, selectedOrder.adminDiscountValue, selectedOrder.adminDiscountType).adminDiscountAmount || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                      </div>
-                    )
-                  )}
-
-                  {((isEditing ? editedOrder : selectedOrder).deliveryMethodId) && (
-                    <div style={{display: 'flex', justifyContent: 'space-between', color: 'var(--accent-primary)', fontSize: '1.05rem'}}>
-                      <span>Costo de Envío ({getDeliveryName((isEditing ? editedOrder : selectedOrder).deliveryMethodId)})</span>
-                      <span style={{fontWeight: 500}}>L. {getDeliveryCost((isEditing ? editedOrder : selectedOrder).deliveryMethodId).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                    </div>
-                  )}
-                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '16px', marginTop: '4px'}}>
-                    <span style={{fontSize: '1.3rem', fontWeight: 'bold'}}>Total Facturado</span>
-                    <span style={{color: 'var(--success)', fontSize: '1.6rem', fontWeight: 'bold'}}>L. {Number((isEditing ? editedOrder : selectedOrder).total).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{borderTop: '1px solid var(--border-color)', paddingTop: '24px', display: 'flex', flexDirection: 'column', gap: '16px'}}>
-                <div style={{display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '24px'}}>
-                  <div>
-                    <h4 style={{marginBottom: '12px', color: 'var(--text-secondary)'}}>Estado Final</h4>
-                    <select 
-                      value={isEditing ? editedOrder.status : selectedOrder.status} 
-                      onChange={(e) => {
-                        if (isEditing) {
-                          setEditedOrder({...editedOrder, status: e.target.value});
-                        } else {
-                          persistOrder(selectedOrder, { status: e.target.value });
-                        }
-                      }}
-                      style={{...inputStyle, fontWeight: 'bold', fontSize: '1.05rem', background: 'rgba(0,0,0,0.3)'}}
-                      disabled={savingOrder || selectedOrder.isDeleted || Boolean(logistics)}
-                    >
-                      <StatusOptions current={selectedOrder.status} statuses={orderStatuses} />
-                    </select>
-                  </div>
-                  
-                  <div style={{display: 'flex', flexDirection: 'column', gap: '12px'}}>
-                    <div style={{display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '12px'}}>
-                      <div>
-                        <h4 style={{marginBottom: '8px', color: 'var(--text-secondary)'}}>Empresa de Logística Extra</h4>
-                        <input 
-                          type="text"
-                          style={inputStyle}
-                          placeholder="Ej. CAEX, DHL, Rápidos..."
-                          value={(isEditing ? editedOrder.shippingCompany : logistics?.shippingCompany ?? selectedOrder.shippingCompany) || ''}
-                          onChange={(e) => {
-                            if (isEditing) {
-                              setEditedOrder({...editedOrder, shippingCompany: e.target.value});
-                            } else {
-                              setLogistics({ ...logistics, shippingCompany: e.target.value });
-                            }
-                          }}
-                          disabled={savingOrder || selectedOrder.isDeleted}
-                        />
-                      </div>
-                      <div>
-                        <h4 style={{marginBottom: '8px', color: 'var(--text-secondary)'}}>Tracking ID</h4>
-                        <input 
-                          type="text"
-                          style={inputStyle}
-                          placeholder="Ej. TRK-12345678"
-                          value={(isEditing ? editedOrder.trackingNumber : logistics?.trackingNumber ?? selectedOrder.trackingNumber) || ''}
-                          onChange={(e) => {
-                            if (isEditing) {
-                              setEditedOrder({...editedOrder, trackingNumber: e.target.value});
-                            } else {
-                              setLogistics({ ...logistics, trackingNumber: e.target.value });
-                            }
-                          }}
-                          disabled={savingOrder || selectedOrder.isDeleted}
-                        />
-                      </div>
-                    </div>
-                    {!isEditing && logistics && (
-                      <div>
-                        <button className="btn-primary" disabled={savingOrder} onClick={saveLogistics}>Guardar logística</button>
-                        <button className="btn-secondary" disabled={savingOrder} onClick={() => setLogistics(null)}>Descartar</button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* FIXED FOOTER */}
-            <div className="modal-actions" style={{ padding: '16px 24px', borderTop: '1px solid var(--border-color)', background: 'var(--bg-tertiary)', flexShrink: 0, margin: 0, display: 'flex', gap: '16px' }}>
-              {isEditing ? (
-                <>
-                  <button className="btn-secondary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={() => setIsEditing(false)}>Cancelar Edición</button>
-                  <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder} onClick={saveOrder}>
-                    <Save size={20} style={{marginRight: '8px'}} /> Guardar Transacción
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeModal}>Cerrar Detalles</button>
-                  {!selectedOrder.isDeleted && (
-                      <button className="btn-secondary" style={{ padding: '14px 24px', fontSize: '1.05rem', justifyContent: 'center' }} disabled={savingOrder || Boolean(logistics)} onClick={() => openModal(selectedOrder, true)}>
-                        <Edit size={20} style={{marginRight: '8px'}} /> Editar Factura
-                      </button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <OrderDetailModal
+          selectedOrder={selectedOrder}
+          editedOrder={editedOrder}
+          setEditedOrder={setEditedOrder}
+          isEditing={isEditing}
+          setIsEditing={setIsEditing}
+          savingOrder={savingOrder}
+          logistics={logistics}
+          setLogistics={setLogistics}
+          products={products}
+          productToAdd={productToAdd}
+          setProductToAdd={setProductToAdd}
+          deliveryMethods={deliveryMethods}
+          paymentMethods={paymentMethods}
+          orderStatuses={orderStatuses}
+          onClose={closeModal}
+          onOpenEdit={(order) => openModal(order, true)}
+          onSaveOrder={saveOrder}
+          onSaveLogistics={saveLogistics}
+          onPersistStatus={persistOrder}
+          onAddItem={handleAddItem}
+          onItemQuantityChange={handleItemQuantityChange}
+          onRemoveItem={handleRemoveItem}
+          onDeliveryChange={handleDeliveryChange}
+        />
       )}
 
-      {/* --- LAYAWAY DETAILS MODAL --- */}
       {layawayModalOpen && selectedLayaway && !layawayEditModalOpen && (
-        <div className="modal-overlay" onClick={closeLayawayModal} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', zIndex: 1000 }}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '800px', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden', maxHeight: '90vh' }}>
-            <div className="modal-header" style={{ padding: '20px 24px 16px', borderBottom: '1px solid var(--border-color)', margin: 0, flexShrink: 0, background: 'var(--bg-tertiary)' }}>
-              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                <h2 style={{margin: 0}}>Detalles de Apartado {selectedLayaway.code}</h2>
-                <button className="btn-icon" onClick={closeLayawayModal}><X /></button>
-              </div>
-              <p style={{margin: '8px 0 0 0', color: 'var(--text-secondary)'}}>{selectedLayaway.event_name || 'Sin especificar'} - {selectedLayaway.event_date ? new Date(selectedLayaway.event_date).toLocaleDateString() : 'Fecha no especificada'}</p>
-            </div>
-            
-            <div className="modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '20px', overflowY: 'auto', flex: 1, padding: '24px' }}>
-              <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', background: 'rgba(255,255,255,0.02)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)'}}>
-                <div><label style={{color: 'var(--text-secondary)', fontSize: '0.9rem'}}>Creador / Contacto</label><div style={{fontWeight: 'bold', fontSize: '1.05rem'}}>{selectedLayaway.customer_name}</div><div style={{fontSize: '0.9rem', color: 'var(--text-secondary)'}}>{selectedLayaway.customer_email} {selectedLayaway.customer_phone ? `| 📞 ${selectedLayaway.customer_phone}` : ''}</div></div>
-                <div><label style={{color: 'var(--text-secondary)', fontSize: '0.9rem'}}>Fecha de Creación</label><div style={{fontWeight: 'bold', fontSize: '1.05rem'}}>{new Date(selectedLayaway.created_at).toLocaleString()}</div></div>
-                <div><label style={{color: 'var(--text-secondary)', fontSize: '0.9rem'}}>Vencimiento</label><div style={{fontWeight: 'bold', fontSize: '1.05rem', color: selectedLayaway.status === 'cancelled' ? 'var(--danger)' : 'var(--text-primary)'}}>{new Date(selectedLayaway.expires_at).toLocaleString()}</div></div>
-              </div>
-              
-              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', marginTop: '24px'}}>
-                <h3 style={{marginBottom: 0}}>Lista de Artículos</h3>
-                <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
-                  <select 
-                    id="addLayawayProductSelect"
-                    style={{...inputStyle, padding: '8px', minWidth: '250px'}}
-                    defaultValue=""
-                  >
-                    <option value="" disabled>Seleccionar producto para añadir...</option>
-                    {products.filter(p => !selectedLayaway.layaway_items?.find(i => i.product_id === p.id)).map(p => (
-                      <option key={p.id} value={p.id} disabled={p.stock <= 0}>
-                        {p.name} - L. {Number(p.sellingPrice).toLocaleString('en-US', {minimumFractionDigits: 2})} {p.stock <= 0 ? '(Agotado)' : `(Stock: ${p.stock})`}
-                      </option>
-                    ))}
-                  </select>
-                  <button 
-                    className="btn-primary" 
-                    style={{padding: '8px 16px'}}
-                    onClick={() => {
-                      const sel = document.getElementById('addLayawayProductSelect');
-                      if (sel.value) {
-                        handleAddLayawayItem(sel.value);
-                        sel.value = '';
-                      }
-                    }}
-                  >
-                    Añadir
-                  </button>
-                </div>
-              </div>
-              <div style={{border: '1px solid var(--border-color)', borderRadius: '12px', overflow: 'auto', maxHeight: '350px'}}>
-                <table className="data-table" style={{margin: 0}}>
-                  <thead style={{background: 'var(--bg-tertiary)'}}>
-                    <tr>
-                      <th>Producto</th>
-                      <th>Reservados</th>
-                      <th>Comprados</th>
-                      <th>Pendientes</th>
-                      <th>Subtotal Reservado</th>
-                      <th>Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedLayaway.layaway_items && selectedLayaway.layaway_items.length > 0 ? selectedLayaway.layaway_items.map(item => {
-                      const price = Number(item.products?.sellingPrice || 0);
-                      const pending = item.quantity_reserved - item.quantity_bought;
-                      return (
-                        <tr key={item.id}>
-                          <td>
-                            <div style={{display: 'flex', alignItems: 'center', gap: '12px'}}>
-                              {item.products?.imageUrl && <img src={item.products.imageUrl} alt={item.products.name} style={{width: '40px', height: '40px', objectFit: 'cover', borderRadius: '6px'}} />}
-                              <div>
-                                <div style={{fontWeight: 600}}>{item.products?.name || 'Producto'}</div>
-                                <div style={{fontSize: '0.8rem', color: 'var(--text-secondary)'}}>SKU: {item.products?.sku || 'N/A'} | L. {price.toLocaleString('en-US', {minimumFractionDigits: 2})} c/u</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td style={{fontWeight: 'bold'}}>
-                            <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                              <button 
-                                className="btn-icon" 
-                                style={{background: 'var(--bg-secondary)', width: '28px', height: '28px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-color)'}}
-                                onClick={() => handleUpdateLayawayItemQty(item, -1)}
-                                disabled={item.quantity_reserved <= item.quantity_bought}
-                                title={item.quantity_reserved <= item.quantity_bought ? "No puedes reservar menos de lo comprado" : "Disminuir reserva"}
-                              >
-                                -
-                              </button>
-                              <span style={{minWidth: '24px', textAlign: 'center'}}>{item.quantity_reserved}</span>
-                              <button 
-                                className="btn-icon" 
-                                style={{background: 'var(--bg-secondary)', width: '28px', height: '28px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-color)'}}
-                                onClick={() => handleUpdateLayawayItemQty(item, 1)}
-                                disabled={item.products?.stock <= 0}
-                                title={item.products?.stock <= 0 ? "Sin stock disponible" : "Aumentar reserva"}
-                              >
-                                +
-                              </button>
-                            </div>
-                          </td>
-                          <td style={{fontWeight: 'bold', color: item.quantity_bought > 0 ? 'var(--success)' : 'inherit'}}>{item.quantity_bought}</td>
-                          <td style={{fontWeight: 'bold', color: pending > 0 ? 'var(--warning)' : 'inherit'}}>{pending}</td>
-                          <td style={{fontWeight: 'bold'}}>L. {(price * item.quantity_reserved).toLocaleString('en-US', {minimumFractionDigits: 2})}</td>
-                          <td>
-                            <button 
-                              className="btn-icon danger" 
-                              onClick={() => handleRemoveLayawayItem(item)}
-                              disabled={item.quantity_bought > 0}
-                              title={item.quantity_bought > 0 ? "No puedes eliminar un artículo parcialmente comprado" : "Eliminar artículo"}
-                            >
-                              <Trash2 size={18} />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    }) : (
-                      <tr><td colSpan="6" className="empty-state">No hay artículos en este apartado.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            
-            <div className="modal-actions" style={{ padding: '16px 24px', borderTop: '1px solid var(--border-color)', background: 'var(--bg-tertiary)', flexShrink: 0, margin: 0, display: 'flex', gap: '16px' }}>
-              <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeLayawayModal}>Cerrar</button>
-            </div>
-          </div>
-        </div>
+        <LayawayDetailsModal
+          selectedLayaway={selectedLayaway}
+          products={products}
+          onClose={closeLayawayModal}
+          onAddLayawayItem={handleAddLayawayItem}
+          onUpdateLayawayItemQty={handleUpdateLayawayItemQty}
+          onRemoveLayawayItem={handleRemoveLayawayItem}
+        />
       )}
 
-      {/* --- LAYAWAY EDIT MODAL --- */}
       {layawayEditModalOpen && editedLayaway && (
-        <div className="modal-overlay" onClick={closeLayawayModal} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', zIndex: 1000 }}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '500px', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}>
-            <div className="modal-header" style={{ padding: '20px 24px 16px', borderBottom: '1px solid var(--border-color)', margin: 0, flexShrink: 0, background: 'var(--bg-tertiary)' }}>
-              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                <h2 style={{margin: 0, display: 'flex', alignItems: 'center', gap: '8px'}}><Edit size={24} style={{color: 'var(--accent-primary)'}}/> Editar Apartado</h2>
-                <button className="btn-icon" onClick={closeLayawayModal}><X /></button>
-              </div>
-            </div>
-            
-            <div className="modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '20px', overflowY: 'auto', flex: 1, padding: '24px' }}>
-              <div>
-                <label style={{display: 'block', marginBottom: '8px', color: 'var(--text-secondary)', fontSize: '0.95rem'}}>Ocasión / Nombre de la Fiesta</label>
-                <input 
-                  type="text"
-                  style={inputStyle}
-                  value={editedLayaway.event_name || ''}
-                  onChange={e => setEditedLayaway({...editedLayaway, event_name: e.target.value})}
-                  placeholder="Ej. Baby Shower de María"
-                />
-              </div>
-              <div>
-                <label style={{display: 'block', marginBottom: '8px', color: 'var(--text-secondary)', fontSize: '0.95rem'}}>Fecha del Evento</label>
-                <input 
-                  type="date"
-                  style={inputStyle}
-                  value={editedLayaway.event_date || ''}
-                  onChange={e => setEditedLayaway({...editedLayaway, event_date: e.target.value})}
-                />
-              </div>
-            </div>
-            
-            <div className="modal-actions" style={{ padding: '16px 24px', borderTop: '1px solid var(--border-color)', background: 'var(--bg-tertiary)', flexShrink: 0, margin: 0, display: 'flex', gap: '16px' }}>
-              <button className="btn-secondary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={closeLayawayModal}>Cancelar</button>
-              <button className="btn-primary" style={{ flex: 1, padding: '14px', fontSize: '1.05rem', justifyContent: 'center' }} onClick={saveLayawayEdit}>
-                <Save size={20} style={{marginRight: '8px'}} /> Guardar Cambios
-              </button>
-            </div>
-          </div>
-        </div>
+        <LayawayEditModal
+          editedLayaway={editedLayaway}
+          setEditedLayaway={setEditedLayaway}
+          onClose={closeLayawayModal}
+          onSave={saveLayawayEdit}
+        />
       )}
 
       {isExporting && <LoadingSpinner fullPage />}
