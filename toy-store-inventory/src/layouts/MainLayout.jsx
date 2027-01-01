@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { db } from '../services/db';
-import { Package, LayoutDashboard, Tags, ShoppingCart, Users, Store, Settings as SettingsIcon, Menu, X, LogOut, Shield, UserCheck } from 'lucide-react';
+import { Package, LayoutDashboard, Tags, ShoppingCart, Users, Store, Settings as SettingsIcon, Menu, X, LogOut, Shield, UserCheck, ClipboardList } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 const MainLayout = () => {
@@ -43,6 +43,7 @@ const MainLayout = () => {
 
   const canManageProducts = isAdmin || permissions?.productos === true;
   const canManageOrders = isAdmin || permissions?.pedidos === true;
+  const isKardexEnabled = import.meta.env.VITE_ENABLE_KARDEX_VIEW !== 'false';
 
   return (
     <div className={`layout-container ${isMobileMenuOpen ? 'mobile-menu-active' : ''}`}>
@@ -67,6 +68,11 @@ const MainLayout = () => {
               <Link to="/admin/products" className={`nav-link ${location.pathname === '/admin/products' ? 'active' : ''}`}>
                 <Package className="nav-icon" /> Productos
               </Link>
+              {isKardexEnabled && (
+                <Link to="/admin/kardex" className={`nav-link ${location.pathname === '/admin/kardex' ? 'active' : ''}`}>
+                  <ClipboardList className="nav-icon" /> Kardex
+                </Link>
+              )}
               <Link to="/admin/categories" className={`nav-link ${location.pathname === '/admin/categories' ? 'active' : ''}`}>
                 <Tags className="nav-icon" /> Categorías
               </Link>

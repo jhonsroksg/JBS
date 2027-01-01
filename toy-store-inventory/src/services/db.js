@@ -198,6 +198,53 @@ export const productRepository = {
     dataCache.invalidate('products');
     dataCache.invalidate(`product:${id}`);
     return true;
+  },
+
+  async adjustStockAtomic(productId, newStock, reason, movementType = 'AJUSTE_MANUAL', referenceId = null) {
+    const { data, error } = await supabase.rpc('adjust_product_stock_atomic', {
+      p_product_id: productId,
+      p_new_stock: newStock,
+      p_reason: reason,
+      p_movement_type: movementType,
+      p_reference_id: referenceId
+    });
+    if (error) throw error;
+    dataCache.invalidate('products');
+    dataCache.invalidate(`product:${productId}`);
+    return data;
+  }
+};
+
+// --- 1B. INVENTORY KARDEX REPOSITORY ---
+export const kardexRepository = {
+  async getPage({ sku = '', type = 'ALL', reference = '', dateFrom = null, dateTo = null, page = 0, limit = 25 } = {}) {
+    const { data, error } = await supabase.rpc('get_inventory_kardex_page', {
+      p_sku: sku || null,
+      p_type: type || 'ALL',
+      p_reference: reference || null,
+      p_date_from: dateFrom || null,
+      p_date_to: dateTo || null,
+      p_page: page,
+      p_limit: limit
+    });
+    if (error) throw error;
+    return data || { rows: [], total: 0, summary: { openingBalance: 0, totalIn: 0, totalOut: 0, closingBalance: 0 } };
+  },
+
+  async getReconciliation(sku = '') {
+    const { data, error } = await supabase.rpc('get_inventory_kardex_reconciliation', {
+      p_sku: sku || null
+    });
+    if (error) throw error;
+    return data || [];
+  },
+
+  async createCutoff(productId = null) {
+    const { data, error } = await supabase.rpc('create_kardex_cutoff', {
+      p_product_id: productId || null
+    });
+    if (error) throw error;
+    return data || [];
   }
 };
 
