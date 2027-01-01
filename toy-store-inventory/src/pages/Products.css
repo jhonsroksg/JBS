@@ -531,3 +531,14 @@
   .orders-page .table-responsive .actions-cell { flex-wrap: wrap; }
   .orders-page .table-responsive .actions-cell::before { flex-basis: 100%; }
 }
+
+@media (max-width: 768px) {
+  .products-page:not(.orders-page) .products-content .table-responsive .data-table,
+  .products-page:not(.orders-page) .products-content .table-responsive tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .products-page .product-cell span { min-width: 0; overflow-wrap: anywhere; }
+  .products-page .actions-cell { flex-wrap: wrap; }
+}

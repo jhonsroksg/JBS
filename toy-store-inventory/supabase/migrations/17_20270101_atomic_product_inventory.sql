@@ -36,7 +36,7 @@ BEGIN
   END IF;
   SELECT * INTO STRICT prev FROM public.products WHERE id=p_product_id FOR UPDATE;
   IF prev.stock IS DISTINCT FROM p_expected_stock OR prev.stock_revision IS DISTINCT FROM p_expected_revision THEN
-    RAISE EXCEPTION 'El inventario cambió. Recarga el producto o exporta de nuevo el archivo.' USING ERRCODE='40001';
+    RAISE EXCEPTION 'El inventario cambió. Recarga el producto o exporta de nuevo el archivo.' USING ERRCODE='PT409';
   END IF;
   IF jsonb_typeof(p_patch->'stock') IS DISTINCT FROM 'number' OR (p_patch->>'stock') !~ '^[0-9]+$'
     OR p_patch - ARRAY['sku','name','brand','description','ageRange','categoryId','costPrice','sellingPrice',

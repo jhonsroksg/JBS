@@ -410,7 +410,7 @@ const Products = () => {
         alert('¡Producto guardado exitosamente!');
       }
     } catch (error) {
-      if (error.code === '40001') await loadData();
+      if (error.code === 'PT409') await loadData();
       console.error('Error al guardar producto:', error);
       alert('Error al guardar: ' + (error.message || 'Verifica los datos e intenta de nuevo.'));
     } finally {

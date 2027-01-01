@@ -25,12 +25,12 @@ BEGIN
  BEGIN
    PERFORM public.save_product_atomic(item,5,0,'{"stock":7}','Prueba','IMPORTACION_EXCEL');
    RAISE EXCEPTION 'Excel obsoleto';
- EXCEPTION WHEN serialization_failure THEN NULL; END;
+ EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL; END;
  result:=public.save_product_atomic(item,3,1,'{"stock":5}','Prueba','IMPORTACION_EXCEL');
  BEGIN
    PERFORM public.save_product_atomic(item,5,0,'{"stock":7}','Prueba');
    RAISE EXCEPTION 'Versión obsoleta';
- EXCEPTION WHEN serialization_failure THEN NULL; END;
+ EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL; END;
  IF (SELECT sum(quantity_delta) FROM public.inventory_kardex WHERE product_id=item) IS DISTINCT FROM 5 THEN RAISE EXCEPTION 'Descuadre'; END IF;
 END $$;
 ROLLBACK;
