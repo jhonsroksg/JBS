@@ -503,3 +503,16 @@
 }
   
 .products-content { width: 100%; max-width: 100%; box-sizing: border-box; }
+
+.orders-page .page-header > * { min-width: 0; max-width: 100%; }
+.orders-page .modal-content { overflow-wrap: anywhere; }
+.orders-page .order-summary-grid > * { min-width: 0; }
+.orders-page .tab-container-scroll { max-width: 100%; margin-inline: 0; }
+@media (max-width: 768px) {
+  .orders-page .tab-container-scroll { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .orders-page .tab-container-scroll button { min-width: 0; padding: 10px 4px; white-space: normal; }
+  .orders-page .tab-container-scroll button:last-child { grid-column: 1 / -1; }
+  .orders-page .modal-form { padding: 16px !important; }
+  .products-modal-form { padding-bottom: 0; }
+  .products-modal-actions { margin-bottom: 0; background: var(--bg-secondary); }
+}

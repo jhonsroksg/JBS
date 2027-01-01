@@ -39,7 +39,7 @@ export function LayawayDetailsModal({
         </div>
 
         <div className="modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '20px', overflowY: 'auto', flex: 1, padding: '24px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', background: 'rgba(255,255,255,0.02)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: '20px', background: 'rgba(255,255,255,0.02)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
             <div>
               <label style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Creador / Contacto</label>
               <div style={{ fontWeight: 'bold', fontSize: '1.05rem' }}>{selectedLayaway.customer_name}</div>
@@ -59,11 +59,11 @@ export function LayawayDetailsModal({
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', marginTop: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px', marginTop: '24px' }}>
             <h3 style={{ marginBottom: 0 }}>Lista de Artículos</h3>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', maxWidth: '100%', flexWrap: 'wrap' }}>
               <select
-                style={{ ...ORDER_INPUT_STYLE, padding: '8px', minWidth: '250px' }}
+                style={{ ...ORDER_INPUT_STYLE, padding: '8px', minWidth: 0, maxWidth: '100%' }}
                 value={selectedProductId}
                 onChange={(e) => setSelectedProductId(e.target.value)}
               >

@@ -445,7 +445,7 @@ const Orders = () => {
   };
 
   return (
-    <div className="products-page">
+    <div className="products-page orders-page">
       <div className="page-header">
         <div>
           <h1>Pedidos</h1>
@@ -460,20 +460,22 @@ const Orders = () => {
         />
       </div>
 
-      <OrderFilters
-        searchTerm={searchTerm}
-        setSearchTerm={setSearchTerm}
-        dateFilter={dateFilter}
-        setDateFilter={setDateFilter}
-        customDateStart={customDateStart}
-        setCustomDateStart={setCustomDateStart}
-        customDateEnd={customDateEnd}
-        setCustomDateEnd={setCustomDateEnd}
-        displayOrdersCount={displayOrders.length}
-        onExportPDF={exportToPDFReport}
-        onExportExcel={exportToExcel}
-        onExportWord={exportToWord}
-      />
+      {activeTab !== 'layaways' && (
+        <OrderFilters
+          searchTerm={searchTerm}
+          setSearchTerm={setSearchTerm}
+          dateFilter={dateFilter}
+          setDateFilter={setDateFilter}
+          customDateStart={customDateStart}
+          setCustomDateStart={setCustomDateStart}
+          customDateEnd={customDateEnd}
+          setCustomDateEnd={setCustomDateEnd}
+          displayOrdersCount={displayOrders.length}
+          onExportPDF={exportToPDFReport}
+          onExportExcel={exportToExcel}
+          onExportWord={exportToWord}
+        />
+      )}
 
       <div className="products-content glass-panel" style={{ padding: '24px' }}>
         {activeTab === 'layaways' ? (

@@ -57,7 +57,7 @@ export function OrderDetailModal({
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}
     >
       <div
-        className="modal-content glass-panel"
+        className="modal-content glass-panel order-detail"
         onClick={(e) => e.stopPropagation()}
         style={{ maxHeight: '90vh', width: '100%', maxWidth: '800px', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}
       >
@@ -66,7 +66,7 @@ export function OrderDetailModal({
             <h2 style={{ margin: 0, flex: 1 }}>
               {isEditing ? 'Editar Pedido' : 'Detalles del Pedido'}{' '}
               <span style={{ fontSize: '1rem', color: 'var(--text-secondary)' }}>
-                #{activeOrder.id.split('_')[2] || activeOrder.id}
+                #{activeOrder.order_id_custom || activeOrder.id.split('_')[2] || activeOrder.id}
               </span>
             </h2>
             <button className="btn-icon" onClick={onClose} style={{ marginLeft: '16px' }} aria-label="Cerrar detalles">
@@ -76,7 +76,7 @@ export function OrderDetailModal({
         </div>
 
         <div className="modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '24px', overflowY: 'auto', flex: 1, padding: '24px' }}>
-          <div className="order-summary-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '24px' }}>
+          <div className="order-summary-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: '24px' }}>
             <div>
               <h4 style={{ marginBottom: '12px', color: 'var(--text-secondary)' }}>Cliente</h4>
               {isEditing ? (
@@ -125,7 +125,7 @@ export function OrderDetailModal({
                     value={editedOrder.customerAddress || ''}
                     onChange={(e) => setEditedOrder({ ...editedOrder, customerAddress: e.target.value })}
                   />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))', gap: '12px' }}>
                     <div>
                       <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>🚚 Tipo de Envío</span>
                       <select
@@ -161,7 +161,7 @@ export function OrderDetailModal({
                   <p style={{ margin: '0 0 12px 0', fontSize: '0.95rem', lineHeight: '1.5', color: 'var(--text-primary)' }}>
                     📍 {selectedOrder.customerAddress || 'No especificada'}
                   </p>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '12px' }}>
                     {selectedOrder.deliveryMethodId && (
                       <div>
                         <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>🚚 ENVÍO:</span>
@@ -384,7 +384,7 @@ export function OrderDetailModal({
           </div>
 
           <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '24px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '24px' }}>
               <div>
                 <h4 style={{ marginBottom: '12px', color: 'var(--text-secondary)' }}>Estado Final</h4>
                 <select
@@ -409,7 +409,7 @@ export function OrderDetailModal({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: '12px' }}>
                   <div>
                     <h4 style={{ marginBottom: '8px', color: 'var(--text-secondary)' }}>Empresa de Logística Extra</h4>
                     <input
