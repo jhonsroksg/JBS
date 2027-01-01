@@ -1,0 +1,10 @@
+.audit-page { min-width: 0; overflow-wrap: anywhere; }
+.audit-page h1 { font-size: 1.5rem; }
+.audit-page p { margin: .75rem 0; }
+.audit-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
+.audit-controls label { min-width: 0; }
+.audit-controls select { display: block; margin-top: .25rem; max-width: 100%; padding: .6rem; border-radius: .5rem; border: 1px solid var(--border-color); background: var(--bg-secondary); color: inherit; }
+.audit-page details { margin-block: .6rem; padding: 1rem; }
+.audit-page summary { cursor: pointer; }
+.audit-page time { display: block; color: var(--text-secondary); font-size: .9rem; margin-top: .25rem; }
+.audit-page pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }

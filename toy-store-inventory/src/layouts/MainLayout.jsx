@@ -89,6 +89,11 @@ const MainLayout = () => {
             </>
           )}
           {isAdmin && (
+            <Link to="/admin/audit" className={`nav-link ${location.pathname === '/admin/audit' ? 'active' : ''}`}>
+              <Shield className="nav-icon" /> Auditoría
+            </Link>
+          )}
+          {isAdmin && (
             <Link to="/admin/settings" className={`nav-link ${location.pathname === '/admin/settings' ? 'active' : ''}`}>
               <SettingsIcon className="nav-icon" /> Configuración
             </Link>

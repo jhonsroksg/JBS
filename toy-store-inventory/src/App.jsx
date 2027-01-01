@@ -19,6 +19,7 @@ const Orders = React.lazy(() => import('./pages/Orders'));
 const Customers = React.lazy(() => import('./pages/Customers'));
 const ProductPage = React.lazy(() => import('./pages/ProductPage'));
 const LayawayView = React.lazy(() => import('./pages/LayawayView'));
+const AdminAudit = React.lazy(() => import('./pages/AdminAudit'));
 const Settings = React.lazy(() => import('./pages/Settings'));
 const Login = React.lazy(() => import('./pages/Login'));
 const ResetPassword = React.lazy(() => import('./pages/ResetPassword'));
@@ -107,6 +108,11 @@ function App() {
                       <Route path="customers" element={
                         <ProtectedRoute requiredPermission="pedidos">
                           <Customers />
+                        </ProtectedRoute>
+                      } />
+                      <Route path="audit" element={
+                        <ProtectedRoute allowedRoles={['admin']}>
+                          <AdminAudit />
                         </ProtectedRoute>
                       } />
                       <Route path="settings" element={
