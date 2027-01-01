@@ -1,9 +1,15 @@
 -- ============================================================================
--- ROLLBACK 14: DESACTIVAR TRIGGERS DE AUDITORÍA SIN DESTRUIR EVIDENCIA
--- FECHA: 2026-12-31
--- NOTA: Si se requiere reversión operativa sin perder evidencia ya registrada,
---       basta con eliminar los triggers y la RPC de consulta manteniendo la tabla
---       public.admin_audit_log intacta (o archivarla por separado).
+-- ROLLBACK 15: DESACTIVAR TRIGGERS DE AUDITORÍA SIN DESTRUIR EVIDENCIA
+-- FECHA: 2027-01-01
+-- NOTA DE SEGURIDAD Y EVIDENCIA:
+--   1. Desactiva los triggers de captura y la RPC de consulta paginada.
+--   2. Conserva intacta la tabla public.admin_audit_log y sus evidencias históricas.
+--   3. Permanecen activas únicamente:
+--      - public.jbs_prevent_admin_audit_mutation() y trigger trg_admin_audit_immutable
+--        (garantizan inmutabilidad de la evidencia preservada).
+--      - public.is_mfa_admin() y política RLS jbs_admin_audit_select
+--        (restringen lectura directa únicamente a administradores con MFA AAL2).
+--   4. No se conceden permisos adicionales a anon, authenticated ni service_role.
 -- ============================================================================
 
 BEGIN;
@@ -20,10 +26,9 @@ DROP FUNCTION IF EXISTS public.jbs_audit_user_roles_trigger();
 DROP FUNCTION IF EXISTS public.jbs_audit_orders_trigger();
 DROP FUNCTION IF EXISTS public.jbs_audit_order_statuses_trigger();
 DROP FUNCTION IF EXISTS public.jbs_audit_store_info_trigger();
+DROP FUNCTION IF EXISTS public.jbs_write_admin_audit(TEXT, TEXT, TEXT, TEXT, JSONB, JSONB, TEXT);
+DROP FUNCTION IF EXISTS public.jbs_audit_filter_fields(TEXT, JSONB);
 DROP FUNCTION IF EXISTS public.get_admin_audit_log_page(TIMESTAMPTZ, TIMESTAMPTZ, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER);
-
--- Nota: Se conserva public.admin_audit_log y su trigger trg_admin_audit_immutable
--- para no destruir evidencia histórica durante una reversión.
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

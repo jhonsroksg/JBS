@@ -1,5 +1,12 @@
 {
-  "git": { "deploymentEnabled": { "develop": false } },
+  "git": {
+    "deploymentEnabled": {
+      "develop": false,
+      "misiones/*": false,
+      "integration/*": false,
+      "fix/*": false
+    }
+  },
   "outputDirectory": "toy-store-inventory/dist",
   "headers": [
     {

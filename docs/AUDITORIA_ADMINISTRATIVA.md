@@ -16,4 +16,4 @@
 - **Retención y privacidad propuesta (sin purga automática activa):** conservar registros operativos en línea por **24 meses**, archivar en almacenamiento frío cifrado hasta **5 años** para cumplimiento contable/fiscal, y mantener cero PII de compradores en el historial. Cualquier integración externa de SIEM/webhooks permanece **desactivada**.
 
 ## 4. Reversión Segura sin Destruir Evidencia
-- El script [`15_20261231_admin_audit_log.rollback.sql`](../toy-store-inventory/supabase/migrations/15_20261231_admin_audit_log.rollback.sql) desactiva los triggers y la RPC de consulta dejando intacta la tabla `public.admin_audit_log` y su trigger de inmutabilidad.
+- El script [`15_20261231_admin_audit_log.rollback.sql`](../toy-store-inventory/supabase/rollbacks/15_20261231_admin_audit_log.rollback.sql) desactiva los triggers y la RPC de consulta dejando intacta la tabla `public.admin_audit_log` y su trigger de inmutabilidad.
