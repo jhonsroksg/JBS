@@ -516,3 +516,18 @@
   .products-modal-form { padding-bottom: 0; }
   .products-modal-actions { margin-bottom: 0; background: var(--bg-secondary); }
 }
+
+@media (max-width: 768px) {
+  .orders-page .products-content { padding: 8px !important; }
+  .orders-page .table-responsive .data-table,
+  .orders-page .table-responsive tbody { display: block; min-width: 0; width: 100%; }
+  .orders-page .table-responsive td:not(.actions-cell) {
+    display: block;
+    text-align: left;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+  .orders-page .table-responsive td::before { display: block; margin: 0 0 4px; }
+  .orders-page .table-responsive .actions-cell { flex-wrap: wrap; }
+  .orders-page .table-responsive .actions-cell::before { flex-basis: 100%; }
+}
