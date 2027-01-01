@@ -4,6 +4,13 @@ import { Eye, X, Download, Send, Edit, Save, Trash2, Truck, Package, CheckCircle
 import LoadingSpinner from '../components/LoadingSpinner';
 import { OrderTabs } from '../components/orders/OrderTabs';
 import { OrderFilters } from '../components/orders/OrderFilters';
+import {
+  buildOrderInvoicePdfDoc,
+  buildOrdersWorkbook,
+  buildOrdersReportPdfDoc,
+  getTegucigalpaDateISO,
+  parseTegucigalpaBoundary,
+} from '../utils/reportExporters';
 import './Products.css';
 
 const systemStatuses = ['Pendiente', 'Enviado', 'Completado', 'Cancelado'];
@@ -55,9 +62,10 @@ const Orders = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('all');
   const [customDateStart, setCustomDateStart] = useState(() => {
-    const d = new Date(); d.setDate(1); return d.toISOString().split('T')[0];
+    const today = getTegucigalpaDateISO();
+    return `${today.slice(0, 7)}-01`;
   });
-  const [customDateEnd, setCustomDateEnd] = useState(() => new Date().toISOString().split('T')[0]);
+  const [customDateEnd, setCustomDateEnd] = useState(() => getTegucigalpaDateISO());
 
   useEffect(() => {
     loadData();
@@ -109,21 +117,25 @@ const Orders = () => {
   else if (activeTab === 'cancelled')  baseOrders = cancelledOrders;
   else if (activeTab === 'deleted')    baseOrders = deletedOrders;
 
-  // Apply date filter
+  // Apply date filter (America/Tegucigalpa)
   const applyDateFilter = (list) => {
     if (dateFilter === 'all') return list;
-    const now = new Date();
+    const todayIso = getTegucigalpaDateISO();
+    const todayStart = parseTegucigalpaBoundary(todayIso, 'start');
     let from;
     if (dateFilter === 'week') {
-      from = new Date(now); from.setDate(now.getDate() - 7); from.setHours(0,0,0,0);
+      from = new Date(todayStart.getTime() - 7 * 86400000);
     } else if (dateFilter === 'biweek') {
-      from = new Date(now); from.setDate(now.getDate() - 15); from.setHours(0,0,0,0);
+      from = new Date(todayStart.getTime() - 15 * 86400000);
     } else if (dateFilter === 'month') {
-      from = new Date(now.getFullYear(), now.getMonth(), 1);
+      from = parseTegucigalpaBoundary(`${todayIso.slice(0, 7)}-01`, 'start');
     } else if (dateFilter === 'custom') {
-      const f = new Date(customDateStart + 'T00:00:00');
-      const t = new Date(customDateEnd + 'T23:59:59');
-      return list.filter(o => new Date(o.date) >= f && new Date(o.date) <= t);
+      const f = parseTegucigalpaBoundary(customDateStart, 'start');
+      const t = parseTegucigalpaBoundary(customDateEnd, 'end');
+      return list.filter(o => {
+        const d = new Date(o.date);
+        return d >= f && d <= t;
+      });
     }
     return list.filter(o => new Date(o.date) >= from);
   };
@@ -515,88 +527,20 @@ const Orders = () => {
     try {
       const jsPDF = (await import('jspdf')).default;
       const { default: autoTable } = await import('jspdf-autotable');
-      
-      const doc = new jsPDF();
-      const orderId = getDisplayId(order);
-    
-    doc.setFontSize(22);
-    doc.text('Factura de Pedido', 14, 22);
-    
-    doc.setFontSize(12);
-    doc.setTextColor(100);
-    doc.text(`ID Pedido: #${orderId}`, 14, 32);
-    doc.text(`Fecha: ${new Date(order.date).toLocaleString()}`, 14, 40);
-    
-    doc.setTextColor(0);
-    doc.setFontSize(14);
-    doc.text('Datos del Cliente:', 14, 52);
-    doc.setFontSize(12);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Nombre: ${order.customerName}`, 14, 60);
-    doc.text(`Teléfono: ${order.customerPhone || 'N/A'}`, 14, 68);
-    doc.text(`Dirección: ${order.customerAddress || 'N/A'}`, 14, 76);
-    
-    let currentY = 84;
-    if (order.deliveryMethodId) {
-      doc.text(`Envío: ${getDeliveryName(order.deliveryMethodId)}`, 14, currentY);
-      currentY += 8;
-    }
-    if (order.shippingCompany || order.trackingNumber) {
-      doc.text(`Transporte: ${order.shippingCompany || 'N/A'} ${order.trackingNumber ? `(Tracking: ${order.trackingNumber})` : ''}`, 14, currentY);
-      currentY += 8;
-    }
-    if (order.paymentMethod) {
-      doc.text(`Pago: ${order.paymentMethod}`, 14, currentY);
-    }
-    
-    const tableData = order.items && order.items.length > 0
-      ? order.items.map(item => {
-          const price = Number(item.product?.discountPrice || item.product?.sellingPrice || 0);
-          return [
-            item.product?.name || 'Producto',
-            item.quantity,
-            `L. ${price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`,
-            `L. ${(item.quantity * price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`
-          ];
-        })
-      : [['Sin detalle de artículos', '-', '-', `L. ${Number(calculateTotalItems(order.items)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`]];
+      const { doc, filename } = buildOrderInvoicePdfDoc(jsPDF, autoTable, order, {
+        getDisplayId,
+        getDeliveryName,
+        getDeliveryCost,
+      });
 
-    let footData = [];
-    footData.push(['', '', 'Subtotal:', `L. ${Number(calculateTotalItems(order.items)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`]);
-    
-    if (order.coupon) {
-      footData.push(['', '', `Cupón (${order.coupon.code}):`, `- L. ${Number(order.discountAmount || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`]);
-    }
-
-    if (order.adminDiscountValue > 0) {
-      const adminDisc = calculateTotal(order.items, order.deliveryMethodId, order.coupon, order.adminDiscountValue, order.adminDiscountType).adminDiscountAmount;
-      footData.push(['', '', `Descuento Admin${order.adminDiscountType === 'percentage' ? ` (${order.adminDiscountValue}%)` : ''}:`, `- L. ${Number(adminDisc || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`]);
-    }
-    
-    if (order.deliveryMethodId) {
-      footData.push(['', '', `Envío (${getDeliveryName(order.deliveryMethodId)}):`, `L. ${Number(getDeliveryCost(order.deliveryMethodId)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`]);
-    }
-    footData.push(['', '', 'Total Factura:', `L. ${Number(order.total).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`]);
-
-    autoTable(doc, {
-      startY: 105,
-      head: [['Descripción', 'Cantidad', 'Precio Unitario', 'Total']],
-      body: tableData,
-      foot: footData,
-      theme: 'grid',
-      headStyles: { fillColor: [41, 128, 185] },
-      footStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold' }
-    });
-
-    const pdfBlob = doc.output('blob');
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    const pdfLink = document.createElement('a');
-    pdfLink.href = pdfUrl;
-    pdfLink.download = `Factura_${orderId}.pdf`;
-    document.body.appendChild(pdfLink);
-    pdfLink.click();
-    setTimeout(() => { document.body.removeChild(pdfLink); URL.revokeObjectURL(pdfUrl); }, 200);
-
+      const pdfBlob = doc.output('blob');
+      const pdfUrl = URL.createObjectURL(pdfBlob);
+      const pdfLink = document.createElement('a');
+      pdfLink.href = pdfUrl;
+      pdfLink.download = filename;
+      document.body.appendChild(pdfLink);
+      pdfLink.click();
+      setTimeout(() => { document.body.removeChild(pdfLink); URL.revokeObjectURL(pdfUrl); }, 200);
     } catch (err) {
       console.error('Error al generar PDF individual:', err);
       alert('Error al generar PDF: ' + err.message);
@@ -664,43 +608,23 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
   };
 
   const exportToExcel = async () => {
+    if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
     setIsExporting(true);
     try {
       const XLSX = await import('xlsx');
-      const data = displayOrders.map(order => ({
-        'ID Pedido': getDisplayId(order),
-        'Cliente': order.customerName || '',
-        'Correo': order.customerEmail || 'N/A',
-        'Teléfono': order.customerPhone || 'N/A',
-        'Fecha': new Date(order.date).toLocaleDateString(),
-        'Hora': new Date(order.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}),
-        'Estado': order.status || '',
-        'Envío': getDeliveryName(order.deliveryMethodId) || 'N/A',
-        'Pago': order.paymentMethod || 'N/A',
-        'Subtotal (L.)': Number(order.subtotal || calculateTotalItems(order.items) || 0).toFixed(2),
-        'Cupón': order.coupon ? order.coupon.code : 'N/A',
-        'Descuento Cupón (L.)': order.discountAmount ? Number(order.discountAmount).toFixed(2) : '0.00',
-        'Descuento Admin (%)': order.adminDiscountType === 'percentage' ? order.adminDiscountValue : '0',
-        'Descuento Admin (L.)': calculateTotal(order.items, order.deliveryMethodId, order.coupon, order.adminDiscountValue, order.adminDiscountType).adminDiscountAmount.toFixed(2),
-        'Total (L.)': Number(order.total || 0).toFixed(2)
-      }));
-
-      if (data.length === 0) { alert('No hay pedidos para exportar.'); return; }
-
-      const worksheet = XLSX.utils.json_to_sheet(data);
-      worksheet['!cols'] = [
-        {wch:10},{wch:24},{wch:26},{wch:14},{wch:12},{wch:8},
-        {wch:12},{wch:16},{wch:22},{wch:14},{wch:10},{wch:18},{wch:18},{wch:18},{wch:14}
-      ];
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Pedidos');
+      const { workbook, filename } = buildOrdersWorkbook(XLSX, displayOrders, {
+        activeTab,
+        getDisplayId,
+        getDeliveryName,
+        getDeliveryCost,
+      });
 
       const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
       const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Pedidos_${activeTab}_${new Date().toISOString().split('T')[0]}.xlsx`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
@@ -716,43 +640,21 @@ ${order.coupon ? `*Cupón (${order.coupon.code}):* - L. ${Number(order.discountA
     try {
       if (displayOrders.length === 0) { alert('No hay pedidos para exportar.'); return; }
       setIsExporting(true);
-      
+
       const jsPDF = (await import('jspdf')).default;
       const { default: autoTable } = await import('jspdf-autotable');
-
-      const doc = new jsPDF('landscape');
-      const tabLabel = { all:'TODOS', active:'ACTIVOS', shipped:'ENVIADOS', completed:'COMPLETADOS', cancelled:'CANCELADOS', deleted:'ELIMINADOS' }[activeTab] || activeTab.toUpperCase();
-      doc.setFontSize(16);
-      doc.text(`Reporte de Pedidos - ${tabLabel}`, 14, 18);
-      doc.setFontSize(10);
-      doc.text(`Generado: ${new Date().toLocaleString()}   |   Total: ${displayOrders.length} pedidos`, 14, 26);
-
-      const tableData = displayOrders.map(order => [
-        getDisplayId(order),
-        order.customerName || '',
-        new Date(order.date).toLocaleDateString(),
-        new Date(order.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}),
-        order.status || '',
-        getDeliveryName(order.deliveryMethodId) || 'N/A',
-        order.paymentMethod || 'N/A',
-        `L. ${Number(order.total || 0).toLocaleString('en-US', {minimumFractionDigits:2,maximumFractionDigits:2})}`
-      ]);
-
-      autoTable(doc, {
-        startY: 32,
-        head: [['ID', 'Cliente', 'Fecha', 'Hora', 'Estado', 'Envío', 'Pago', 'Total']],
-        body: tableData,
-        theme: 'grid',
-        headStyles: { fillColor: [34, 193, 195], textColor: 255, fontStyle: 'bold' },
-        alternateRowStyles: { fillColor: [245, 250, 252] },
-        styles: { fontSize: 9 },
+      const { doc, filename } = buildOrdersReportPdfDoc(jsPDF, autoTable, displayOrders, {
+        activeTab,
+        getDisplayId,
+        getDeliveryName,
+        getDeliveryCost,
       });
 
       const pdfBlob = doc.output('blob');
       const url = URL.createObjectURL(pdfBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Reporte_Pedidos_${tabLabel}_${new Date().toISOString().split('T')[0]}.pdf`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
