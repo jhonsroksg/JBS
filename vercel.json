@@ -12,9 +12,9 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()" },
         { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
         { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
-        { 
-          "key": "Content-Security-Policy-Report-Only", 
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://vercel.live https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.supabase.co https://api.qrserver.com https://chart.googleapis.com https://via.placeholder.com https://images.unsplash.com https://joababyshophn.com https://www.facebook.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://vercel.live https://*.vercel.app https://connect.facebook.net; frame-src 'self' https://vercel.live; object-src 'none'; base-uri 'self'; form-action 'self' https://wa.me https://api.whatsapp.com;" 
+        {
+          "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://yzzxqwqmxpmqododtsie.supabase.co https://joababyshophn.com https://api.qrserver.com https://chart.googleapis.com https://via.placeholder.com; connect-src 'self' https://yzzxqwqmxpmqododtsie.supabase.co wss://yzzxqwqmxpmqododtsie.supabase.co; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self' https://wa.me https://api.whatsapp.com;"
         }
       ]
     },
