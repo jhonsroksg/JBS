@@ -1,3 +1,4 @@
+import { scheduleLoad } from '../utils/scheduleLoad';
 import { stockQuantity, validateInventoryRows } from '../utils/inventoryInput';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -56,7 +57,7 @@ const Products = () => {
   }, [showToast]);
 
   useEffect(() => {
-    loadData();
+    const cancelLoad = scheduleLoad(loadData);
 
     const handleFocus = () => {
       loadData();
@@ -72,15 +73,18 @@ const Products = () => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      cancelLoad();
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [loadData]);
 
-  // Reset page when filtering
-  useEffect(() => {
+  const filterKey = JSON.stringify([searchTerm, selectedCategory, selectedSection, isLowStockFilter]);
+  const [previousFilters, setPreviousFilters] = useState(filterKey);
+  if (previousFilters !== filterKey) {
+    setPreviousFilters(filterKey);
     setCurrentPage(1);
-  }, [searchTerm, selectedCategory, selectedSection, isLowStockFilter]);
+  }
 
   const filteredProducts = products.filter(p => {
     if (p.deleted) return false;

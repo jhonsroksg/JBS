@@ -573,7 +573,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
       maximumFractionDigits: 2
     });
 
-    let message = '';
+    let message;
     if (completedOrderDetails?.isLayaway || isLayawayMode) {
       const eventPart = completedOrderDetails?.eventName ? ` para el evento "${completedOrderDetails.eventName}"` : '';
       message = `¡Hola Joa Baby Shop! 🧸 Acabo de crear mi lista de apartado *${orderId}*${eventPart}. El monto de abono pendiente es de *L. ${formattedAmount}*. ¿Me podrían indicar los datos de transferencia para coordinar el pago?`;

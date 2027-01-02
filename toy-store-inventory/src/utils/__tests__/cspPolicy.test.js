@@ -29,6 +29,18 @@ describe('Misión 05: Política CSP, Aislamiento por Entorno y Servidor Local', 
   const appRoot = process.cwd();
   const repoRoot = path.resolve(appRoot, '..');
 
+  it('mantiene las restricciones obligatorias incluso con la política completa en modo reporte', () => {
+    for (const dir of [appRoot, repoRoot]) {
+      const config = JSON.parse(fs.readFileSync(path.join(dir, 'vercel.json'), 'utf8'));
+      const headers = config.headers.find(h => h.source === '/(.*)').headers;
+      const enforced = parseDirectives(headers.find(h => h.key === 'Content-Security-Policy').value);
+      assert.deepEqual(enforced.get('script-src'), ["'self'"]);
+      for (const directive of ['object-src', 'base-uri', 'frame-ancestors']) {
+        assert.deepEqual(enforced.get(directive), ["'none'"]);
+      }
+    }
+  });
+
   it('1. Ambos vercel.json (raíz y toy-store-inventory) mantienen CSP Report-Only idéntica, sin comodines ni orígenes de QA/sin uso', () => {
     const rootCfg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'vercel.json'), 'utf8'));
     const appCfg = JSON.parse(fs.readFileSync(path.join(appRoot, 'vercel.json'), 'utf8'));

@@ -1,3 +1,4 @@
+import { scheduleLoad } from '../utils/scheduleLoad';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { layawayRepository } from '../services/db';
@@ -39,7 +40,7 @@ const LayawayView = () => {
   }, [code]);
 
   useEffect(() => {
-    loadLayaway();
+    return scheduleLoad(loadLayaway);
   }, [loadLayaway]);
 
   const getRemainingDays = (expiresAtStr) => {

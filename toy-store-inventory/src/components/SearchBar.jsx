@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Search, X, History, TrendingUp, Package, Tag, SlidersHorizontal } from 'lucide-react';
 import './SearchBar.css';
 
@@ -16,8 +16,15 @@ export const SearchBar = ({
 }) => {
   const [inputValue, setInputValue] = useState(value);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [suggestions, setSuggestions] = useState([]);
-  const [history, setHistory] = useState([]);
+  const [previousValue, setPreviousValue] = useState(value);
+  const [history, setHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('joa_search_history') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
   const [cursor, setCursor] = useState(-1);
   const searchRef = useRef(null);
   const debounceTimerRef = useRef(null);
@@ -27,18 +34,6 @@ export const SearchBar = ({
   useEffect(() => {
     onOpenChange?.(showSuggestions);
   }, [showSuggestions, onOpenChange]);
-
-  // Cargar historial al montar
-  useEffect(() => {
-    const saved = localStorage.getItem('joa_search_history');
-    if (saved) {
-      try {
-        setHistory(JSON.parse(saved));
-      } catch (err) {
-        console.warn('Error parsing search history:', err);
-      }
-    }
-  }, []);
 
   // Debounce para actualizar el término de búsqueda global
   useEffect(() => {
@@ -60,17 +55,13 @@ export const SearchBar = ({
     };
   }, [inputValue, onChange, value]);
 
-  // Sincronizar input con valor externo (ej. al limpiar filtros o seleccionar categoría)
-  useEffect(() => {
+  if (previousValue !== value) {
+    setPreviousValue(value);
     setInputValue(value);
-  }, [value]);
+  }
 
-  // Generar sugerencias inteligentes multi-campo
-  useEffect(() => {
-    if (!inputValue.trim() || inputValue.length < 2) {
-      setSuggestions([]);
-      return;
-    }
+  const suggestions = useMemo(() => {
+    if (!inputValue.trim() || inputValue.length < 2) return [];
 
     const term = inputValue.toLowerCase().trim();
 
@@ -98,7 +89,7 @@ export const SearchBar = ({
       .slice(0, 1)
       .map(p => ({ type: 'sku', id: p.id, text: p.sku, sub: p.name }));
 
-    setSuggestions([...categoryMatches, ...brandMatches, ...productMatches, ...skuMatches]);
+    return [...categoryMatches, ...brandMatches, ...productMatches, ...skuMatches];
   }, [inputValue, products, categories]);
 
   // Manejar click fuera para cerrar dropdown

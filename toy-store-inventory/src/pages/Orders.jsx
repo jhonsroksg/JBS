@@ -1,3 +1,4 @@
+import { scheduleLoad } from '../utils/scheduleLoad';
 import React, { useState, useEffect } from 'react';
 import { db, layawayRepository, orderRepository, deleteLayaway } from '../services/db';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -90,7 +91,7 @@ const Orders = () => {
   };
 
   useEffect(() => {
-    loadData();
+    return scheduleLoad(loadData);
   }, []);
 
 

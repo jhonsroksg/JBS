@@ -1,3 +1,4 @@
+import { scheduleLoad } from '../utils/scheduleLoad';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, Download, RefreshCw, CheckCircle, AlertTriangle, Scissors } from 'lucide-react';
 import { kardexRepository } from '../services/db';
@@ -86,7 +87,7 @@ const Kardex = () => {
   }, [skuFilter, typeFilter, referenceFilter, dateFrom, dateTo, page, showToast]);
 
   useEffect(() => {
-    loadKardex();
+    return scheduleLoad(loadKardex);
   }, [loadKardex]);
 
   const handleFilterChange = (setter) => (e) => {

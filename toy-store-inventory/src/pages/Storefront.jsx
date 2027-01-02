@@ -1,3 +1,4 @@
+import { scheduleLoad } from '../utils/scheduleLoad';
 // Storefront - Última actualización: Refinamiento de Catálogo
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -206,14 +207,11 @@ const Storefront = () => {
   // Buscar producto seleccionado en la página actual o resolverlo por ID si vino directo por URL
   const selectedProduct = useMemo(() => {
     if (!selectedProductId) return null;
-    return products.find(p => p.id === selectedProductId) || urlProduct;
+    return products.find(p => p.id === selectedProductId) || (urlProduct?.id === selectedProductId ? urlProduct : null);
   }, [products, selectedProductId, urlProduct]);
 
   useEffect(() => {
-    if (!selectedProductId) {
-      setUrlProduct(null);
-      return;
-    }
+    if (!selectedProductId) return;
     const inCurrentProducts = products.find(p => p.id === selectedProductId);
     if (!inCurrentProducts) {
       let isMounted = true;
@@ -352,12 +350,14 @@ const Storefront = () => {
 
   // Carga inicial y cambio de cualquier filtro: resetea a página 1 y consulta desde página 0
   useEffect(() => {
-    setCurrentPage(1);
-    fetchProducts(0, { forceRefresh: false });
+    return scheduleLoad(() => {
+      setCurrentPage(1);
+      fetchProducts(0, { forceRefresh: false });
+    });
   }, [fetchProducts]);
 
   useEffect(() => {
-    revalidateStaticData({ forceRefresh: false });
+    const cancelLoad = scheduleLoad(() => revalidateStaticData({ forceRefresh: false }));
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -380,6 +380,7 @@ const Storefront = () => {
     window.addEventListener('keydown', handleKeyDown);
     
     return () => {
+      cancelLoad();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('store_info_updated', handleStoreInfoUpdated);
       window.removeEventListener('keydown', handleKeyDown);

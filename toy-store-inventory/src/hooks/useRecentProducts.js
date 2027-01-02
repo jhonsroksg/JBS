@@ -1,3 +1,4 @@
+import { scheduleLoad } from '../utils/scheduleLoad';
 import { useState, useEffect, useCallback } from 'react';
 import { getRecentProductIds, recordRecentProduct } from '../utils/recentProducts';
 import { productRepository } from '../services/db';
@@ -53,7 +54,7 @@ export const useRecentProducts = (excludeProductId = null) => {
   }, [excludeProductId]);
 
   useEffect(() => {
-    fetchRecentProducts();
+    const cancelLoad = scheduleLoad(fetchRecentProducts);
 
     const handleUpdate = () => {
       fetchRecentProducts();
@@ -63,6 +64,7 @@ export const useRecentProducts = (excludeProductId = null) => {
     window.addEventListener('storage', handleUpdate);
 
     return () => {
+      cancelLoad();
       window.removeEventListener('recent_products_updated', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
     };
