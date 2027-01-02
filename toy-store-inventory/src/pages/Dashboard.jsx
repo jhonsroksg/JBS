@@ -1,9 +1,18 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { db, layawayRepository } from '../services/db';
+import { db, layawayRepository, salesMetricsRepository } from '../services/db';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  canViewFinancialProfitability,
+  getTegucigalpaPeriodBounds,
+  filterOrdersInRange,
+  computeSalesProfitabilityMetrics,
+  computeTopProducts,
+} from '../utils/salesProfitability';
+import { getTegucigalpaDateISO, formatCurrencyHNL } from '../utils/reportExporters';
 import {
   DollarSign, ShoppingBag, Users, AlertTriangle,
   Package, TrendingUp, TrendingDown, Award, Clock, CheckCircle,
-  Gift, Download, Plus
+  Gift, Download, Plus, ShieldCheck
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import './Dashboard.css';
@@ -15,20 +24,6 @@ const PERIODS = [
   { label: 'Este año',   value: 'year' },
   { label: '📅 Personalizado', value: 'custom' },
 ];
-
-const startOf = (period) => {
-  const now = new Date();
-  if (period === 'week') {
-    const d = new Date(now);
-    d.setDate(d.getDate() - d.getDay());
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }
-  if (period === 'month') return new Date(now.getFullYear(), now.getMonth(), 1);
-  if (period === 'quarter') return new Date(now.getFullYear(), now.getMonth() - 2, 1);
-  if (period === 'year')  return new Date(now.getFullYear(), 0, 1);
-  return new Date(0);
-};
 
 const BarChart = ({ data, color = '#22C1C3', label = 'L.' }) => {
   const max = Math.max(...data.map(d => d.value), 1);
@@ -74,20 +69,27 @@ const MiniStat = ({ label, value, color = 'var(--accent-primary)', icon }) => (
 );
 
 const Dashboard = () => {
+  const { role, mfaLevel, hasMfaEnrolled } = useAuth();
+  const canViewProfitability = canViewFinancialProfitability({ role, mfaLevel, hasMfaEnrolled });
+
   const [period, setPeriod] = useState('month');
   const [customStart, setCustomStart] = useState(() => {
-    const d = new Date();
-    d.setDate(1);
-    return d.toISOString().split('T')[0];
+    const todayIso = getTegucigalpaDateISO();
+    return `${todayIso.slice(0, 7)}-01`;
   });
-  const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().split('T')[0]);
+  const [customEnd, setCustomEnd] = useState(() => getTegucigalpaDateISO());
   const [allOrders, setAllOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [_customers, setCustomers] = useState([]);
   const [orderStatuses, setOrderStatuses] = useState([]);
   const [layaways, setLayaways] = useState([]);
+  const [serverProfitability, setServerProfitability] = useState(null);
   const navigate = useNavigate();
 
+  const periodBounds = useMemo(
+    () => getTegucigalpaPeriodBounds(period, { customStart, customEnd }),
+    [period, customStart, customEnd]
+  );
 
   useEffect(() => {
     const loadData = async () => {
@@ -108,36 +110,59 @@ const Dashboard = () => {
     loadData();
   }, []);
 
-  const periodOrders = useMemo(() => {
-    if (period === 'custom') {
-      const from = new Date(customStart + 'T00:00:00');
-      const to = new Date(customEnd + 'T23:59:59');
-      return allOrders.filter(o => !o.isDeleted && new Date(o.date) >= from && new Date(o.date) <= to);
-    }
-    const from = startOf(period);
-    return allOrders.filter(o => !o.isDeleted && new Date(o.date) >= from);
-  }, [allOrders, period, customStart, customEnd]);
+  useEffect(() => {
+    if (!canViewProfitability) return;
+    let active = true;
+    salesMetricsRepository
+      .getProfitabilityMetrics(periodBounds.from, periodBounds.to)
+      .then((metrics) => {
+        if (active) setServerProfitability(metrics);
+      })
+      .catch((err) => {
+        console.warn('[Dashboard] Métricas de rentabilidad del servidor no disponibles:', err?.message || err);
+        if (active) setServerProfitability(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canViewProfitability, periodBounds]);
+
+  const periodOrders = useMemo(
+    () => filterOrdersInRange(allOrders, periodBounds.from, periodBounds.to),
+    [allOrders, periodBounds]
+  );
+
+  const activePeriodOrders = useMemo(
+    () => periodOrders.filter(o => o.status !== 'Cancelado'),
+    [periodOrders]
+  );
 
   const prevPeriodOrders = useMemo(() => {
     if (period === 'custom') return [];
-    const from = startOf(period);
-    /* eslint-disable-next-line react-hooks/purity */
-    const duration = Date.now() - from.getTime();
-    const prevFrom = new Date(from.getTime() - duration);
-    return allOrders.filter(o => !o.isDeleted && new Date(o.date) >= prevFrom && new Date(o.date) < from);
-  }, [allOrders, period]);
+    const duration = Math.max(86400000, periodBounds.to.getTime() - periodBounds.from.getTime());
+    const prevFrom = new Date(periodBounds.from.getTime() - duration);
+    const prevTo = new Date(periodBounds.from.getTime() - 1);
+    return filterOrdersInRange(allOrders, prevFrom, prevTo);
+  }, [allOrders, period, periodBounds]);
 
-  const revenue = useMemo(() => periodOrders.reduce((a, o) => a + Number(o.total || 0), 0), [periodOrders]);
-  const prevRevenue = useMemo(() => prevPeriodOrders.reduce((a, o) => a + Number(o.total || 0), 0), [prevPeriodOrders]);
+  const salesMetrics = useMemo(
+    () => computeSalesProfitabilityMetrics(periodOrders, { includeCostMetrics: false }),
+    [periodOrders]
+  );
+  const prevSalesMetrics = useMemo(
+    () => computeSalesProfitabilityMetrics(prevPeriodOrders, { includeCostMetrics: false }),
+    [prevPeriodOrders]
+  );
+
+  const revenue = salesMetrics.netSales;
+  const prevRevenue = prevSalesMetrics.netSales;
   const revenueChange = prevRevenue === 0 ? null : ((revenue - prevRevenue) / prevRevenue * 100).toFixed(2);
 
   const completedOrders = periodOrders.filter(o => o.status === 'Completado');
   const pendingOrders   = periodOrders.filter(o => o.status === 'Pendiente');
   const cancelledOrders = periodOrders.filter(o => o.status === 'Cancelado');
 
-  const avgTicket = completedOrders.length > 0
-    ? completedOrders.reduce((a, o) => a + Number(o.total || 0), 0) / completedOrders.length
-    : 0;
+  const avgTicket = salesMetrics.avgTicket;
 
   const activeLayaways = layaways.filter(l => l.status === 'active');
   const layawaysReservedAmount = activeLayaways.reduce((acc, l) => {
@@ -148,32 +173,20 @@ const Dashboard = () => {
 
   const lowStock = products.filter(p => p.stock <= (p.minStock || 0));
 
-  const topProducts = useMemo(() => {
-    const map = {};
-    periodOrders.forEach(o => {
-      (o.items || []).forEach(item => {
-        const id = item.product?.id || item.product?.name;
-        if (!id) return;
-        if (!map[id]) map[id] = { name: item.product?.name || 'Producto', qty: 0, revenue: 0 };
-        map[id].qty += item.quantity;
-        map[id].revenue += (item.product?.discountPrice || item.product?.sellingPrice || 0) * item.quantity;
-      });
-    });
-    return Object.values(map).sort((a, b) => b.qty - a.qty).slice(0, 5);
-  }, [periodOrders]);
+  const topProducts = useMemo(() => computeTopProducts(periodOrders, 5), [periodOrders]);
 
   const chartData = useMemo(() => {
     if (period === 'custom') {
-      const from = new Date(customStart + 'T00:00:00');
-      const to   = new Date(customEnd + 'T23:59:59');
-      const diffDays = Math.ceil((to - from) / 86400000) + 1;
+      const from = periodBounds.from;
+      const to   = periodBounds.to;
+      const diffDays = Math.max(1, Math.ceil((to - from) / 86400000));
       const buckets = Math.min(diffDays, 7);
       const bucketSize = diffDays / buckets;
       return Array.from({ length: buckets }, (_, i) => {
         const bStart = new Date(from.getTime() + i * bucketSize * 86400000);
         const bEnd   = new Date(from.getTime() + (i + 1) * bucketSize * 86400000);
-        const label  = bStart.toLocaleDateString('es-HN', { day: 'numeric', month: 'short' });
-        const value  = periodOrders
+        const label  = bStart.toLocaleDateString('es-HN', { timeZone: 'America/Tegucigalpa', day: 'numeric', month: 'short' });
+        const value  = activePeriodOrders
           .filter(o => new Date(o.date) >= bStart && new Date(o.date) < bEnd)
           .reduce((a, o) => a + Number(o.total || 0), 0);
         return { name: label, value };
@@ -182,14 +195,18 @@ const Dashboard = () => {
     if (period === 'week') {
       const days = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
       const vals = Array(7).fill(0);
-      periodOrders.forEach(o => { const d = new Date(o.date).getDay(); vals[d] += Number(o.total || 0); });
+      activePeriodOrders.forEach(o => {
+        const iso = getTegucigalpaDateISO(new Date(o.date));
+        const d = new Date(`${iso}T12:00:00Z`).getUTCDay();
+        vals[d] += Number(o.total || 0);
+      });
       return days.map((name, i) => ({ name, value: vals[i] }));
     }
     if (period === 'month') {
       const weeks = ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4', 'Sem 5'];
       const vals = Array(5).fill(0);
-      const from = startOf('month');
-      periodOrders.forEach(o => {
+      const from = periodBounds.from;
+      activePeriodOrders.forEach(o => {
         const diff = Math.floor((new Date(o.date) - from) / (7 * 86400000));
         const w = Math.min(diff, 4);
         if (w >= 0) vals[w] += Number(o.total || 0);
@@ -203,24 +220,26 @@ const Dashboard = () => {
         const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
         months.push({ name: d.toLocaleString('es-HN', { month: 'short' }), value: 0, month: d.getMonth(), year: d.getFullYear() });
       }
-      periodOrders.forEach(o => {
-        const d = new Date(o.date);
-        const m = months.find(x => x.month === d.getMonth() && x.year === d.getFullYear());
+      activePeriodOrders.forEach(o => {
+        const iso = getTegucigalpaDateISO(new Date(o.date));
+        const [y, mIdx] = iso.split('-').map(Number);
+        const m = months.find(x => x.month === (mIdx - 1) && x.year === y);
         if (m) m.value += Number(o.total || 0);
       });
       return months;
     }
-    const now = new Date();
+    const currentYear = Number(getTegucigalpaDateISO().slice(0, 4));
     const months = Array.from({ length: 12 }, (_, i) => ({
-      name: new Date(now.getFullYear(), i, 1).toLocaleString('es-HN', { month: 'short' }),
+      name: new Date(Date.UTC(currentYear, i, 15)).toLocaleString('es-HN', { month: 'short', timeZone: 'UTC' }),
       value: 0, month: i
     }));
-    periodOrders.forEach(o => {
-      const d = new Date(o.date);
-      if (d.getFullYear() === now.getFullYear()) months[d.getMonth()].value += Number(o.total || 0);
+    activePeriodOrders.forEach(o => {
+      const iso = getTegucigalpaDateISO(new Date(o.date));
+      const [y, mIdx] = iso.split('-').map(Number);
+      if (y === currentYear) months[mIdx - 1].value += Number(o.total || 0);
     });
     return months;
-  }, [periodOrders, period, customStart, customEnd]);
+  }, [activePeriodOrders, period, periodBounds]);
 
   const ticketBrackets = useMemo(() => {
     const brackets = [
@@ -229,7 +248,7 @@ const Dashboard = () => {
       { name: 'L.500-1k', count: 0 },
       { name: '> L.1k', count: 0 },
     ];
-    periodOrders.forEach(o => {
+    activePeriodOrders.forEach(o => {
       const t = Number(o.total || 0);
       if (t < 100) brackets[0].count++;
       else if (t < 500) brackets[1].count++;
@@ -237,10 +256,10 @@ const Dashboard = () => {
       else brackets[3].count++;
     });
     return brackets.map(b => ({ name: b.name, value: b.count }));
-  }, [periodOrders]);
+  }, [activePeriodOrders]);
 
   const recentOrders = [...allOrders].filter(o => !o.isDeleted).sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 6);
-  const fmt = (n) => `L. ${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmt = (n) => formatCurrencyHNL(n);
 
   return (
     <div className="dashboard-page">
@@ -292,10 +311,37 @@ const Dashboard = () => {
             )}
           </div>
           <div>
-            <div className="metric-label">Ingresos del período</div>
+            <div className="metric-label">Ventas netas (sin cancelados)</div>
             <div className="metric-value" style={{ color: '#22C1C3' }}>{fmt(revenue)}</div>
+            <div className="metric-status" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+              Facturado: {fmt(salesMetrics.billedTotal)} · Cobrado: {fmt(salesMetrics.collectedTotal)} · Pendiente: {fmt(salesMetrics.pendingTotal)}
+            </div>
+            {salesMetrics.discounts > 0 && (
+              <div className="metric-status" style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                Brutas: {fmt(salesMetrics.grossSales)} · Desc.: -{fmt(salesMetrics.discounts)}
+              </div>
+            )}
           </div>
         </div>
+
+        {canViewProfitability && (
+          <div className="metric-card glass-panel" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
+            <div className="metric-icon-wrapper" style={{ background: 'rgba(16,185,129,0.12)', color: '#10b981' }}><ShieldCheck className="metric-icon" /></div>
+            <div>
+              <div className="metric-label">Rentabilidad bruta (HNL)</div>
+              <div className="metric-value" style={{ color: '#10b981', fontSize: serverProfitability?.isMarginAvailable ? undefined : '1.05rem' }}>
+                {serverProfitability?.isMarginAvailable
+                  ? `${fmt(serverProfitability.grossProfit)} (${serverProfitability.grossMarginPct}%)`
+                  : 'No disponible'}
+              </div>
+              <div className="metric-status" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                {serverProfitability
+                  ? `Cobertura costo histórico: ${serverProfitability.costCoveragePct}% (${serverProfitability.costCoveredLines}/${serverProfitability.totalLines} líneas)`
+                  : 'Sin cobertura histórica de costo (sin reconstrucción)'}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="metric-card glass-panel" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
           <div className="metric-icon-wrapper" style={{ background: 'rgba(243,156,18,0.12)', color: '#f39c12' }}><ShoppingBag className="metric-icon" /></div>
