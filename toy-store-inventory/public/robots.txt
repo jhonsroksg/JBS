@@ -3,6 +3,7 @@ Allow: /
 Disallow: /admin
 Disallow: /login
 Disallow: /reset-password
+Disallow: /mfa-setup
 Disallow: /orders
 Disallow: /products
 Disallow: /categories
