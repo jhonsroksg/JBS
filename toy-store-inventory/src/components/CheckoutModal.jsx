@@ -17,7 +17,10 @@ import {
   calculateDeliveryCost,
   calculateCartTotal,
   aggregateCartByProductId,
-  formatSanitizedCartItems
+  formatSanitizedCartItems,
+  formatHnlCurrency,
+  generateCheckoutIdempotencyKey,
+  buildCartSignature
 } from '../utils/cartCalculations';
 import {
   trackInitiateCheckout,
@@ -41,6 +44,8 @@ const CheckoutModal = ({ isOpen, onClose }) => {
   } = useCart();
 
   const initializedForCurrentOpen = useRef(false);
+  const checkoutAttemptKeyRef = useRef(null);
+  const checkoutCartSignatureRef = useRef('');
 
   const [layawayInfo, setLayawayInfo] = useState({ eventName: '', eventDate: '' });
   const [copied, setCopied] = useState(false);
@@ -107,6 +112,8 @@ const CheckoutModal = ({ isOpen, onClose }) => {
     _setCouponError('');
     setDeliveryMethodId('');
     setIsCartExpandedMobile(false);
+    checkoutAttemptKeyRef.current = generateCheckoutIdempotencyKey();
+    checkoutCartSignatureRef.current = buildCartSignature(cart);
 
     if (cart && cart.length > 0) {
       syncCartWithServer({ notifyUser: true });
@@ -309,7 +316,10 @@ const CheckoutModal = ({ isOpen, onClose }) => {
         }
 
         if (dbProduct.stock < item.quantity) {
-          showToast(`[Frontend] Stock insuficiente para "${item.product.name}". Disponible en DB: ${dbProduct.stock}, solicitado: ${item.quantity}.`, 'error');
+          const stockMsg = `Stock insuficiente para "${item.product.name}". Disponible: ${dbProduct.stock}, solicitado: ${item.quantity}.`;
+          setCheckoutError(stockMsg);
+          showToast(stockMsg, 'error');
+          syncCartWithServer({ notifyUser: false });
           setIsSubmitting(false);
           return;
         }
@@ -401,7 +411,14 @@ const CheckoutModal = ({ isOpen, onClose }) => {
           ? 'Entregar directamente el día de la fiesta' 
           : (selectedDelivery ? selectedDelivery.name : 'Envío estándar');
 
+        const currentCartSignature = buildCartSignature(cart);
+        if (!checkoutAttemptKeyRef.current || checkoutCartSignatureRef.current !== currentCartSignature) {
+          checkoutAttemptKeyRef.current = generateCheckoutIdempotencyKey();
+          checkoutCartSignatureRef.current = currentCartSignature;
+        }
+
         const orderData = {
+          idempotencyKey: checkoutAttemptKeyRef.current,
           customerName: sanitizedName,
           customerEmail: customerInfo.email.trim(),
           customerPhone: phoneRaw,
@@ -477,11 +494,13 @@ const CheckoutModal = ({ isOpen, onClose }) => {
           };
           runOrderEmailEdgeFunction();
 
+          const confirmedTotal = Number(newOrder?.total ?? finalTotal);
+
           // Tracking estándar Purchase en Meta Pixel (Client-Side con deduplicación por finalId)
           try {
             trackPurchase({
               orderId: finalId,
-              value: finalTotal,
+              value: confirmedTotal,
               items: cart,
               currency: 'HNL'
             });
@@ -492,12 +511,14 @@ const CheckoutModal = ({ isOpen, onClose }) => {
           setCompletedOrderNumber(finalId);
           setCompletedOrderDetails({
             orderId: finalId,
-            amount: finalTotal,
+            amount: confirmedTotal,
             paymentMethod: paymentMethod,
             isLayaway: false,
             isLayawayGift: !!firstLayawayItem,
             layawayCode: firstLayawayItem ? (firstLayawayItem.layawayCode || firstLayawayItem.layawayId) : null
           });
+          checkoutAttemptKeyRef.current = null;
+          checkoutCartSignatureRef.current = '';
           setOrderComplete(true);
           clearCart(false);
         } catch (insertErr) {
@@ -523,12 +544,15 @@ const CheckoutModal = ({ isOpen, onClose }) => {
             const productName = nameMatch ? (nameMatch[1] || nameMatch[2] || nameMatch[3]) : null;
 
             if (productName && available !== null && requested !== null) {
-              friendlyError = `Stock insuficiente para "${productName.trim()}". Disponible: ${available}, solicitado: ${requested}.`;
+              friendlyError = `Stock insuficiente para "${productName.trim()}". Disponible: ${available}, solicitado: ${requested}. Actualizamos tu carrito con la existencia vigente.`;
             } else {
               friendlyError = errMsg;
             }
+            syncCartWithServer({ notifyUser: false });
           } else if (insertErr.message?.includes('RLS') || insertErr.code === '42501') {
             friendlyError = 'Error de permisos al crear el pedido. Por favor contacta al administrador.';
+          } else if (/failed to fetch|network|timeout|load failed|abort/i.test(errMsg)) {
+            friendlyError = 'No se recibió respuesta del servidor. Tus datos siguen guardados y puedes volver a intentar con seguridad sin duplicar tu pedido.';
           } else {
             friendlyError = `No se pudo procesar tu pedido: ${errMsg || 'Error desconocido'}. Por favor verifica tus datos o intenta nuevamente.`;
           }
@@ -1061,9 +1085,9 @@ const CheckoutModal = ({ isOpen, onClose }) => {
             <div className="summary-line total-line">
               <span>{isLayawayMode ? 'Total a Reservar' : 'Total de Compra'}</span>
               <span className="summary-total-value">
-                {isLayawayMode 
-                  ? cartSubtotal.toLocaleString('en-US', { style: 'currency', currency: 'LPS' }).replace('LPS', 'L.')
-                  : cartTotalAmount.toLocaleString('en-US', { style: 'currency', currency: 'LPS' }).replace('LPS', 'L.')
+                {isLayawayMode
+                  ? formatHnlCurrency(cartSubtotal)
+                  : formatHnlCurrency(cartTotalAmount)
                 }
               </span>
             </div>
