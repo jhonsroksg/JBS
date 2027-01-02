@@ -118,6 +118,10 @@ const Storefront = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   const requestIdRef = useRef(0);
+  const categoriesRef = useRef(categories);
+  useEffect(() => {
+    categoriesRef.current = categories;
+  }, [categories]);
 
   // Obtener precio máximo estable del catálogo (independiente de los resultados paginados o filtrados por precio)
   useEffect(() => {
@@ -269,7 +273,7 @@ const Storefront = () => {
           valid = valid.filter(p => p.ageRange === activeAgeRange);
         }
         if (searchTerm && searchTerm.trim()) {
-          valid = valid.filter(p => matchesProductSearch(p, searchTerm, categories));
+          valid = valid.filter(p => matchesProductSearch(p, searchTerm, categoriesRef.current));
         }
 
         // Determinar precio máximo de los favoritos ANTES de aplicar el filtro de precio,
@@ -307,7 +311,7 @@ const Storefront = () => {
         search: searchTerm,
         maxPrice: priceRange !== null ? priceRange : 100000,
         ageRange: activeAgeRange,
-        categories
+        categories: categoriesRef.current
       }, { forceRefresh });
 
       // Si llegó otra petición posterior mientras esta se procesaba, descartar
@@ -327,7 +331,7 @@ const Storefront = () => {
         setIsLoading(false);
       }
     }
-  }, [activeCategory, activeSection, activeAgeRange, priceRange, searchTerm, isFavoritesOnly, favorites, categories]);
+  }, [activeCategory, activeSection, activeAgeRange, priceRange, searchTerm, isFavoritesOnly, favorites]);
 
   const revalidateStaticData = useCallback(async ({ forceRefresh = false } = {}) => {
     try {
@@ -488,7 +492,7 @@ const Storefront = () => {
             className="hero-background-img"
             fetchPriority="high"
             loading="eager"
-            decoding="sync"
+            decoding="async"
             width="1200"
             height="400"
           />

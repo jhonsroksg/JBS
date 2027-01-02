@@ -76,7 +76,7 @@ const ProductPage = () => {
       try {
         const [prod, cats, info] = await Promise.all([
           productRepository.getById(productId),
-          db.getAll('categories'),
+          db.getCategories(),
           db.getStoreInfo()
         ]);
 
@@ -178,6 +178,8 @@ const ProductPage = () => {
               alt={product.name} 
               className="modal-main-image"
               priority={true}
+              width="600"
+              height="600"
             />
             
             {product.images && product.images.length > 1 && (
