@@ -163,6 +163,118 @@ export const sanitizeCartForStorage = (cartInput) => {
 };
 
 /**
+ * Duración por defecto para la recuperación local de carritos abandonados (7 días).
+ * No almacena datos personales ni dispara campañas externas.
+ */
+export const CART_EXPIRATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Formatea un importe monetario en Lempiras (HNL) de forma segura sin usar códigos ISO inválidos.
+ * @param {number} amount
+ * @returns {string}
+ */
+export const formatHnlCurrency = (amount) => {
+  const numeric = Number(amount);
+  const safe = Number.isFinite(numeric) ? numeric : 0;
+  return `L. ${safe.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+/**
+ * Genera una clave de idempotencia única por intento de compra para evitar duplicados en reintentos.
+ * @returns {string}
+ */
+export const generateCheckoutIdempotencyKey = () => {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return `jbs-${globalThis.crypto.randomUUID()}`;
+  }
+  return `jbs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+};
+
+/**
+ * Construye una firma determinística del contenido del carrito (IDs, cantidades y modo apartado)
+ * para saber si el intento de compra cambió o si un reintento corresponde al mismo carrito.
+ * @param {Array} cart
+ * @returns {string}
+ */
+export const buildCartSignature = (cart) => {
+  if (!Array.isArray(cart) || cart.length === 0) return '';
+  return cart
+    .map((item) => {
+      const id = item?.product?.id || item?.id || item?.product_id || '';
+      const qty = Number(item?.quantity) || 0;
+      const lay = item?.isLayawayItem ? `L:${item?.layawayId || ''}` : 'R';
+      return `${id}:${qty}:${lay}`;
+    })
+    .sort()
+    .join('|');
+};
+
+/**
+ * Construye el paquete local versionado del carrito con fecha de caducidad (sin datos personales).
+ * @param {Array} items
+ * @param {number} [nowMs]
+ * @param {number} [ttlMs]
+ */
+export const buildStoredCartPayload = (items, nowMs = Date.now(), ttlMs = CART_EXPIRATION_MS) => {
+  const sanitized = sanitizeCartForStorage(items);
+  return {
+    version: 2,
+    updatedAt: nowMs,
+    expiresAt: nowMs + ttlMs,
+    items: sanitized
+  };
+};
+
+/**
+ * Lee y valida un carrito guardado localmente verificando su caducidad.
+ * @param {any} parsedInput
+ * @param {number} [nowMs]
+ * @returns {{ items: Array, expired: boolean, isRecovered: boolean, updatedAt: number|null, expiresAt: number|null }}
+ */
+export const parseStoredCartPayload = (parsedInput, nowMs = Date.now()) => {
+  if (!parsedInput) {
+    return { items: [], expired: false, isRecovered: false, updatedAt: null, expiresAt: null };
+  }
+
+  if (Array.isArray(parsedInput)) {
+    const items = sanitizeCartForStorage(parsedInput);
+    return {
+      items,
+      expired: false,
+      isRecovered: items.length > 0,
+      updatedAt: null,
+      expiresAt: null
+    };
+  }
+
+  if (typeof parsedInput === 'object') {
+    const updatedAt = typeof parsedInput.updatedAt === 'number' ? parsedInput.updatedAt : null;
+    const expiresAt = typeof parsedInput.expiresAt === 'number' ? parsedInput.expiresAt : null;
+
+    if (expiresAt !== null && nowMs > expiresAt) {
+      return {
+        items: [],
+        expired: true,
+        isRecovered: false,
+        updatedAt,
+        expiresAt
+      };
+    }
+
+    const items = sanitizeCartForStorage(parsedInput);
+    return {
+      items,
+      expired: false,
+      isRecovered: items.length > 0,
+      updatedAt,
+      expiresAt
+    };
+  }
+
+  return { items: [], expired: false, isRecovered: false, updatedAt: null, expiresAt: null };
+};
+
+/**
  * Compara un carrito local contra los datos reales de productos de la base de datos.
  * Identifica cambios de precio, disminuciones de stock y productos eliminados/agotados.
  * @param {Array} cart 

@@ -12,8 +12,11 @@ const CartSidebar = ({ isOpen, onClose, onCheckout }) => {
     toggleLayawayMode,
     updateQuantity,
     removeItem,
+    clearCart,
     subtotal,
-    syncCartWithServer
+    syncCartWithServer,
+    isRecoveredCart,
+    dismissRecoveredCartNotice
   } = useCart();
 
   const prevCartRef = useRef(cart);
@@ -80,6 +83,58 @@ const CartSidebar = ({ isOpen, onClose, onCheckout }) => {
         </div>
 
         <div className="cart-sidebar-items">
+          {isRecoveredCart && cart.length > 0 && (
+            <div
+              role="status"
+              style={{
+                background: '#f0fdfa',
+                border: '1px solid #99f6e4',
+                borderRadius: '10px',
+                padding: '10px 12px',
+                marginBottom: '12px',
+                fontSize: '0.84rem',
+                color: '#115e59',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px'
+              }}
+            >
+              <span>Conservamos tu carrito en este dispositivo (caduca en 7 días).</span>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => clearCart(false)}
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid #0f766e',
+                    color: '#0f766e',
+                    borderRadius: '6px',
+                    padding: '4px 10px',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Vaciar carrito
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissRecoveredCartNotice}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#115e59',
+                    padding: '4px 6px',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    textDecoration: 'underline'
+                  }}
+                >
+                  Mantener
+                </button>
+              </div>
+            </div>
+          )}
           {cart.length === 0 ? (
             <div className="sidebar-empty">
               <div className="sidebar-empty-icon" aria-hidden="true">🛍️</div>
@@ -141,6 +196,24 @@ const CartSidebar = ({ isOpen, onClose, onCheckout }) => {
             </button>
             <button className="btn-continue-shopping" onClick={onClose}>
               Seguir Comprando
+            </button>
+            <button
+              type="button"
+              onClick={() => clearCart(false)}
+              aria-label="Vaciar carrito local"
+              style={{
+                marginTop: '6px',
+                background: 'transparent',
+                border: 'none',
+                color: '#64748b',
+                fontSize: '0.84rem',
+                cursor: 'pointer',
+                textDecoration: 'underline',
+                width: '100%',
+                padding: '6px 0'
+              }}
+            >
+              Vaciar carrito
             </button>
           </div>
         )}

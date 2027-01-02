@@ -1,7 +1,12 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '../hooks/useToast';
-import { sanitizeCartForStorage, reconcileCartWithLiveProducts } from '../utils/cartCalculations';
+import {
+  sanitizeCartForStorage,
+  reconcileCartWithLiveProducts,
+  buildStoredCartPayload,
+  parseStoredCartPayload
+} from '../utils/cartCalculations';
 import { productRepository } from '../services/db';
 
 const CART_STORAGE_KEY = 'toy_store_cart';
@@ -9,18 +14,24 @@ const LAYAWAY_MODE_STORAGE_KEY = 'toy_store_layaway_mode';
 
 const CartContext = createContext({});
 
-// Lectura segura de localStorage sin romper la app por JSON corrupto
-const getStoredCartSafely = () => {
+// Lectura segura de localStorage con soporte de caducidad local (sin datos personales)
+const readStoredCartState = () => {
   try {
     const raw = localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) return { items: [], expired: false, isRecovered: false };
     const parsed = JSON.parse(raw);
-    return sanitizeCartForStorage(parsed);
+    const result = parseStoredCartPayload(parsed);
+    if (result.expired) {
+      localStorage.removeItem(CART_STORAGE_KEY);
+    }
+    return result;
   } catch (err) {
     console.warn('[CartContext] Error leyendo carrito de localStorage (JSON corrupto):', err);
-    return [];
+    return { items: [], expired: false, isRecovered: false };
   }
 };
+
+const getStoredCartSafely = () => readStoredCartState().items;
 
 const getStoredLayawayModeSafely = () => {
   try {
@@ -32,16 +43,27 @@ const getStoredLayawayModeSafely = () => {
 
 export const CartProvider = ({ children }) => {
   const { showToast } = useToast();
-  const [cart, setCartState] = useState(getStoredCartSafely);
+  const initialStoredState = useMemo(() => readStoredCartState(), []);
+  const [cart, setCartState] = useState(initialStoredState.items);
+  const [isRecoveredCart, setIsRecoveredCart] = useState(initialStoredState.isRecovered);
   const [isLayawayMode, setIsLayawayModeState] = useState(getStoredLayawayModeSafely);
 
-  // Sincronizar hacia localStorage y disparar evento de compatibilidad
+  const dismissRecoveredCartNotice = useCallback(() => {
+    setIsRecoveredCart(false);
+  }, []);
+
+  // Sincronizar hacia localStorage con caducidad local y disparar evento de compatibilidad
   const saveCart = useCallback((newCartOrUpdater, notify = true) => {
     setCartState(prevCart => {
       const resolvedCart = typeof newCartOrUpdater === 'function' ? newCartOrUpdater(prevCart) : newCartOrUpdater;
       const sanitized = sanitizeCartForStorage(resolvedCart);
       try {
-        localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(sanitized));
+        if (sanitized.length === 0) {
+          localStorage.removeItem(CART_STORAGE_KEY);
+          setIsRecoveredCart(false);
+        } else {
+          localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(buildStoredCartPayload(sanitized)));
+        }
       } catch (err) {
         console.error('[CartContext] Error guardando carrito en localStorage:', err);
       }
@@ -264,6 +286,7 @@ export const CartProvider = ({ children }) => {
   // Vaciar carrito
   const clearCart = useCallback((clearLayawayMode = false) => {
     setCartState([]);
+    setIsRecoveredCart(false);
     try {
       localStorage.removeItem(CART_STORAGE_KEY);
       if (clearLayawayMode) {
@@ -351,7 +374,9 @@ export const CartProvider = ({ children }) => {
     refreshCart,
     syncCartWithServer,
     openCart,
-    sanitizeCartForStorage
+    sanitizeCartForStorage,
+    isRecoveredCart,
+    dismissRecoveredCartNotice
   }), [
     cart,
     saveCart,
@@ -366,7 +391,9 @@ export const CartProvider = ({ children }) => {
     itemCount,
     refreshCart,
     syncCartWithServer,
-    openCart
+    openCart,
+    isRecoveredCart,
+    dismissRecoveredCartNotice
   ]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
