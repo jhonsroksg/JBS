@@ -17,42 +17,20 @@ import { useToast } from '../hooks/useToast';
 import { useCart } from '../contexts/CartContext';
 import { useFavorites } from '../contexts/FavoritesContext';
 import { recordRecentProduct } from '../utils/recentProducts';
+import {
+  buildProductCanonicalUrl,
+  buildProductJsonLd,
+  serializeJsonLdSafe,
+} from '../utils/seoHelpers';
 import './Storefront.css'; // Reutilizamos los estilos de la tienda
 
 const ProductJsonLd = ({ product }) => {
-  const productImage = product.imageUrl || (product.images && product.images[0]) || 'https://joababyshophn.com/og-image.jpg';
-  const effectivePrice = Number(product.discountPrice || product.sellingPrice || 0);
-
-  const jsonLd = {
-    "@context": "https://schema.org/",
-    "@type": "Product",
-    "name": product.name,
-    "image": [productImage],
-    "description": product.description || `Compra ${product.name} en Joa Baby Shop. Juguetería y accesorios premium para bebés en Honduras.`,
-    "sku": product.sku || product.id,
-    "brand": {
-      "@type": "Brand",
-      "name": product.brand || "Joa Baby Shop"
-    },
-    "offers": {
-      "@type": "Offer",
-      "url": `https://joababyshophn.com/producto/${product.id}`,
-      "priceCurrency": "HNL",
-      "price": effectivePrice,
-      "priceValidUntil": "2026-12-31",
-      "availability": product.stock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
-      "itemCondition": "https://schema.org/NewCondition",
-      "seller": {
-        "@type": "Organization",
-        "name": "Joa Baby Shop"
-      }
-    }
-  };
+  const jsonLd = buildProductJsonLd(product);
 
   return (
     <Helmet>
       <script type="application/ld+json">
-        {JSON.stringify(jsonLd)}
+        {serializeJsonLdSafe(jsonLd)}
       </script>
     </Helmet>
   );
@@ -130,7 +108,7 @@ const ProductPage = () => {
 
   const categoryName = categories.find(c => c.id === product.categoryId)?.name || 'Sin Categoría';
   const productImage = product.imageUrl || (product.images && product.images[0]) || 'https://joababyshophn.com/og-image.jpg';
-  const productUrl = `https://joababyshophn.com/producto/${product.id}`;
+  const productUrl = buildProductCanonicalUrl(product.id);
   const effectivePrice = Number(product.discountPrice || product.sellingPrice || 0);
   const pageTitle = `${product.name} | Joa Baby Shop`;
   const pageDescription = product.description 

@@ -3,18 +3,18 @@ import fs from 'fs';
 import path from 'path';
 import process from 'node:process';
 import { fileURLToPath } from 'url';
+import { buildSitemapXml, DEFAULT_SITE_URL } from '../src/utils/seoHelpers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-// Helper to read env variables manually if dotenv is not installed
 function loadEnv() {
   const envPath = path.join(rootDir, '.env');
   if (!fs.existsSync(envPath)) return {};
   const content = fs.readFileSync(envPath, 'utf8');
   const env = {};
-  content.split('\n').forEach(line => {
+  content.split('\n').forEach((line) => {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) return;
     const idx = trimmed.indexOf('=');
@@ -28,68 +28,42 @@ function loadEnv() {
 }
 
 const env = { ...loadEnv(), ...process.env };
-const supabaseUrl = env.VITE_SUPABASE_URL || 'https://yzzxqwqmxpmqododtsie.supabase.co';
-const supabaseKey = env.VITE_SUPABASE_ANON_KEY;
-const siteUrl = 'https://joababyshophn.com';
+// Nunca recurrir a una URL de producción hardcoded por defecto
+const supabaseUrl = env.VITE_SUPABASE_URL || '';
+const supabaseKey = env.VITE_SUPABASE_ANON_KEY || '';
+const siteUrl = env.SITE_URL || DEFAULT_SITE_URL;
+const allowNetwork = env.SITEMAP_OFFLINE !== 'true';
 
 async function generateSitemap() {
   console.log('[Sitemap Generator] Generando sitemap.xml para JOA Baby Shop...');
-  
-  const staticRoutes = [
-    { url: '/', changefreq: 'daily', priority: '1.0' },
-  ];
+  let products = [];
 
-  let productRoutes = [];
-
-  if (supabaseUrl && supabaseKey) {
+  if (allowNetwork && supabaseUrl && supabaseKey) {
     try {
       const supabase = createClient(supabaseUrl, supabaseKey);
-      const { data: products, error } = await supabase
+      const { data, error } = await supabase
         .from('products_public')
-        .select('id, name, created_at, stock')
+        .select('id, name, created_at, stock, isHidden')
         .gt('stock', 0);
 
       if (error) {
         console.warn('[Sitemap Generator] Error consultando productos:', error.message);
-      } else if (Array.isArray(products)) {
-        productRoutes = products
-          .filter(p => !p.isHidden)
-          .map(p => {
-            const rawDate = p.created_at || new Date().toISOString();
-            const lastmod = new Date(rawDate).toISOString().split('T')[0];
-            return {
-              url: `/producto/${p.id}`,
-              lastmod,
-              changefreq: 'weekly',
-              priority: '0.8'
-            };
-          });
-        console.log(`[Sitemap Generator] Se incluyeron ${productRoutes.length} productos activos en el sitemap.`);
+      } else if (Array.isArray(data)) {
+        products = data;
       }
     } catch (err) {
       console.warn('[Sitemap Generator] Excepción consultando Supabase:', err.message);
     }
+  } else {
+    console.log('[Sitemap Generator] Modo sin red o sin credenciales explícitas; generando solo rutas estáticas.');
   }
 
-  const allRoutes = [...staticRoutes, ...productRoutes];
-
-  const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${allRoutes
-  .map(route => {
-    return `  <url>
-    <loc>${siteUrl}${route.url}</loc>${route.lastmod ? `\n    <lastmod>${route.lastmod}</lastmod>` : ''}
-    <changefreq>${route.changefreq}</changefreq>
-    <priority>${route.priority}</priority>
-  </url>`;
-  })
-  .join('\n')}
-</urlset>
-`;
-
+  const { xml, urlCount, productCount } = buildSitemapXml(products, { siteUrl });
   const outputPath = path.join(rootDir, 'public', 'sitemap.xml');
-  fs.writeFileSync(outputPath, sitemapXml.trim() + '\n', 'utf8');
-  console.log(`[Sitemap Generator] sitemap.xml escrito exitosamente en ${outputPath} (${allRoutes.length} URLs totales).`);
+  fs.writeFileSync(outputPath, xml, 'utf8');
+  console.log(`[Sitemap Generator] sitemap.xml escrito (${urlCount} URLs totales, ${productCount} productos activos).`);
 }
 
-generateSitemap();
+if (import.meta.url === `file://${process.argv[1]}`) {
+  generateSitemap();
+}
