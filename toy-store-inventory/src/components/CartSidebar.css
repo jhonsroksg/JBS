@@ -126,6 +126,8 @@
 }
 
 .sidebar-item-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -289,6 +291,35 @@
 @media (max-width: 480px) {
   .cart-sidebar {
     max-width: 100%;
+  }
+}
+
+/* En pantallas estrechas, los controles de 44 px usan todo el ancho de la tarjeta. */
+@media (max-width: 400px) {
+  .cart-sidebar-item {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 4px 12px;
+    flex-shrink: 0;
+  }
+
+  .sidebar-item-info { display: contents; }
+
+  .sidebar-item-img {
+    grid-row: 1 / 3;
+    width: 64px;
+    height: 64px;
+  }
+
+  .sidebar-item-name {
+    align-self: end;
+    margin: 0;
+  }
+
+  .sidebar-item-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 }
 
