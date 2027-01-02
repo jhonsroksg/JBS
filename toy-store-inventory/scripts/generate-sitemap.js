@@ -34,36 +34,45 @@ const supabaseKey = env.VITE_SUPABASE_ANON_KEY || '';
 const siteUrl = env.SITE_URL || DEFAULT_SITE_URL;
 const allowNetwork = env.SITEMAP_OFFLINE !== 'true';
 
-async function generateSitemap() {
-  console.log('[Sitemap Generator] Generando sitemap.xml para JOA Baby Shop...');
-  let products = [];
+export async function fetchProducts(client) {
+  const products = [];
+  let total;
+  do {
+    const offset = products.length;
+    const { data, error, count } = await client
+      .from('products_public')
+      .select('id, created_at, stock', { count: 'exact' })
+      .gt('stock', 0)
+      .order('id')
+      .range(offset, offset + 499);
 
-  if (allowNetwork && supabaseUrl && supabaseKey) {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseKey);
-      const { data, error } = await supabase
-        .from('products_public')
-        .select('id, name, created_at, stock, isHidden')
-        .gt('stock', 0);
-
-      if (error) {
-        console.warn('[Sitemap Generator] Error consultando productos:', error.message);
-      } else if (Array.isArray(data)) {
-        products = data;
-      }
-    } catch (err) {
-      console.warn('[Sitemap Generator] Excepción consultando Supabase:', err.message);
+    if (error) throw new Error(error.message);
+    if (!Array.isArray(data) || !Number.isSafeInteger(count) || count < 0 ||
+        (total !== undefined && total !== count) || offset + data.length > count ||
+        (!data.length && offset < count)) {
+      throw new Error('Respuesta incompleta o catálogo modificado durante la consulta');
     }
-  } else {
-    console.log('[Sitemap Generator] Modo sin red o sin credenciales explícitas; generando solo rutas estáticas.');
-  }
+    total = count;
+    products.push(...data);
+  } while (products.length < total);
+  return products;
+}
 
+async function generateSitemap() {
+  if (allowNetwork && (!supabaseUrl || !supabaseKey)) {
+    throw new Error('Faltan credenciales de Supabase. Para pruebas sin red usa SITEMAP_OFFLINE=true.');
+  }
+  const products = allowNetwork ? await fetchProducts(createClient(supabaseUrl, supabaseKey)) : [];
   const { xml, urlCount, productCount } = buildSitemapXml(products, { siteUrl });
+  if (productCount !== products.length) throw new Error('Productos duplicados o inválidos');
   const outputPath = path.join(rootDir, 'public', 'sitemap.xml');
   fs.writeFileSync(outputPath, xml, 'utf8');
   console.log(`[Sitemap Generator] sitemap.xml escrito (${urlCount} URLs totales, ${productCount} productos activos).`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  generateSitemap();
+  generateSitemap().catch(error => {
+    console.error('[Sitemap Generator]', error.message);
+    process.exitCode = 1;
+  });
 }
