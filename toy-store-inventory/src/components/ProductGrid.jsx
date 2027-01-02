@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ProductCard } from './ProductCard';
 
 /**
@@ -6,7 +6,7 @@ import { ProductCard } from './ProductCard';
  * Diseñado para ser cargado de forma diferida (React.lazy + Suspense)
  * para minimizar el bundle inicial de JavaScript y acelerar el First Contentful Paint.
  */
-export const ProductGrid = ({
+export const ProductGrid = React.memo(({
   products = [],
   categories = [],
   onSelect,
@@ -17,6 +17,14 @@ export const ProductGrid = ({
   gridClassName = 'products-grid',
   priorityCount = 0
 }) => {
+  const categoryNameById = useMemo(() => {
+    const map = new Map();
+    for (const c of categories) {
+      map.set(c.id, c.name);
+    }
+    return map;
+  }, [categories]);
+
   return (
     <div
       className={`${gridClassName} ${
@@ -27,7 +35,7 @@ export const ProductGrid = ({
         <ProductCard
           key={product.id}
           product={product}
-          categoryName={categories.find(c => c.id === product.categoryId)?.name || 'Sin Categoría'}
+          categoryName={categoryNameById.get(product.categoryId) || 'Sin Categoría'}
           priority={priorityCount > 0 && index < priorityCount}
           onSelect={onSelect}
           onWhatsApp={onWhatsApp}
@@ -37,7 +45,9 @@ export const ProductGrid = ({
       ))}
     </div>
   );
-};
+});
+
+ProductGrid.displayName = 'ProductGrid';
 
 export default ProductGrid;
 

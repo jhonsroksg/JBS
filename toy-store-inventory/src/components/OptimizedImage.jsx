@@ -106,9 +106,11 @@ export const getOptimizedSupabaseUrl = (url, w, q = 80, format = 'webp') => {
  * Componente de Imagen Optimizada con Lazy Loading, SVG Placeholder y Soporte AVIF.
  * Mejora el LCP (Largest Contentful Paint) entre un 15-20%.
  */
-export const OptimizedImage = (props) => (
-  <ImageContent key={JSON.stringify([props.src, props.fallback])} {...props} />
-);
+export const OptimizedImage = React.memo((props) => (
+  <ImageContent key={`${props.src || ''}|${props.fallback || ''}`} {...props} />
+));
+
+OptimizedImage.displayName = 'OptimizedImage';
 
 const ImageContent = ({
   src, 
