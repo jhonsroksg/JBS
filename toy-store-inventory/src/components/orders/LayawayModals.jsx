@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Edit, Save, Trash2 } from 'lucide-react';
 import { ORDER_INPUT_STYLE } from '../../utils/orderHelpers';
 
@@ -12,11 +12,23 @@ export function LayawayDetailsModal({
 }) {
   const [selectedProductId, setSelectedProductId] = useState('');
 
+  useEffect(() => {
+    if (!selectedLayaway) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [selectedLayaway, onClose]);
+
   if (!selectedLayaway) return null;
 
   return (
     <div
       className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Detalles de Apartado ${selectedLayaway.code}`}
       onClick={onClose}
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', zIndex: 1000 }}
     >
@@ -192,11 +204,23 @@ export function LayawayDetailsModal({
 }
 
 export function LayawayEditModal({ editedLayaway, setEditedLayaway, onClose, onSave }) {
+  useEffect(() => {
+    if (!editedLayaway) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [editedLayaway, onClose]);
+
   if (!editedLayaway) return null;
 
   return (
     <div
       className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Editar Apartado"
       onClick={onClose}
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', zIndex: 1000 }}
     >

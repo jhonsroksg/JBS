@@ -587,6 +587,15 @@ const CheckoutModal = ({ isOpen, onClose }) => {
     return `https://wa.me/50499661107?text=${encodeURIComponent(message)}`;
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose?.();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, isSubmitting, onClose]);
+
   if (!isOpen) return null;
 
   const cartSubtotal = calculateCartSubtotal(cart);

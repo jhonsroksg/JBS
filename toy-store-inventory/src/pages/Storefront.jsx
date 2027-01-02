@@ -373,8 +373,12 @@ const Storefront = () => {
     window.addEventListener('store_info_updated', handleStoreInfoUpdated);
     
     const handleKeyDown = (e) => {
-      if (!selectedProduct) return;
-      if (e.key === 'Escape') setSelectedProduct(null);
+      if (e.key !== 'Escape') return;
+      if (isMobileFiltersOpen) {
+        setIsMobileFiltersOpen(false);
+        return;
+      }
+      if (selectedProduct) setSelectedProduct(null);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -384,7 +388,7 @@ const Storefront = () => {
       window.removeEventListener('store_info_updated', handleStoreInfoUpdated);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [selectedProduct, revalidateStaticData, setSelectedProduct]);
+  }, [selectedProduct, isMobileFiltersOpen, revalidateStaticData, setSelectedProduct]);
 
   const ageRanges = useMemo(() => {
     const rawRanges = products.map(p => p.ageRange).filter(Boolean);

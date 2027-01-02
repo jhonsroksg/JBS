@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Save, Edit, Trash2 } from 'lucide-react';
 import {
   ORDER_INPUT_STYLE,
@@ -35,6 +35,15 @@ export function OrderDetailModal({
   onDeliveryChange,
 }) {
   const activeOrder = isEditing ? editedOrder : selectedOrder;
+  useEffect(() => {
+    if (!activeOrder) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape' && !savingOrder) onClose?.();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [activeOrder, savingOrder, onClose]);
+
   if (!activeOrder) return null;
 
   const statusChoices = getAvailableOrderStatuses(selectedOrder.status, orderStatuses);
@@ -53,6 +62,9 @@ export function OrderDetailModal({
   return (
     <div
       className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEditing ? 'Editar Pedido' : 'Detalles del Pedido'}
       onClick={onClose}
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}
     >
