@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Truck, X, Save } from 'lucide-react';
 import { ORDER_INPUT_STYLE, getAvailableOrderStatuses } from '../../utils/orderHelpers';
 
@@ -13,6 +13,15 @@ export function ShippingQuickModal({
   onChangeField,
   onSave,
 }) {
+  useEffect(() => {
+    if (!shippingOrder) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape' && !savingOrder) onClose?.();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [shippingOrder, savingOrder, onClose]);
+
   if (!shippingOrder) return null;
   const currentStatus = orders.find((o) => o.id === shippingOrder.id)?.status;
   const statusChoices = getAvailableOrderStatuses(currentStatus, orderStatuses);
@@ -20,6 +29,9 @@ export function ShippingQuickModal({
   return (
     <div
       className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Gestión Rápida de Despacho"
       onClick={onClose}
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', zIndex: 1000 }}
     >
