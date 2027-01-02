@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { ClipboardList, Download, RefreshCw, CheckCircle, AlertTriangle, Scissors } from 'lucide-react';
-import { kardexRepository } from '../services/db';
+import { kardexRepository, productRepository } from '../services/db';
+import { buildReplenishmentReport, ALERT_LEVELS } from '../utils/inventoryReplenishment';
 import { useToast } from '../hooks/useToast';
 import LoadingSpinner from '../components/LoadingSpinner';
 import './Kardex.css';
@@ -35,7 +36,13 @@ function toLocalRangeIso(dateStr, endOfDay = false) {
 
 const Kardex = () => {
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState('movements'); // 'movements' | 'reconciliation'
+  const [activeTab, setActiveTab] = useState('movements'); // 'movements' | 'reconciliation' | 'replenishment'
+  const [repPeriodDays, setRepPeriodDays] = useState(30);
+  const [repLeadTimeDays, setRepLeadTimeDays] = useState('7');
+  const [repSafetyDays, setRepSafetyDays] = useState('3');
+  const [repAlertFilter, setRepAlertFilter] = useState('ALL');
+  const [catalogProducts, setCatalogProducts] = useState([]);
+  const [periodKardexRows, setPeriodKardexRows] = useState([]);
   const [skuFilter, setSkuFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [referenceFilter, setReferenceFilter] = useState('');
@@ -61,7 +68,8 @@ const Kardex = () => {
   const loadKardex = useCallback(async () => {
     setLoading(true);
     try {
-      const [pageData, reconData] = await Promise.all([
+      const periodFromIso = new Date(Date.now() - repPeriodDays * 86400000).toISOString();
+      const [pageData, reconData, prodsData, periodData] = await Promise.all([
         kardexRepository.getPage({
           sku: skuFilter,
           type: typeFilter,
@@ -71,19 +79,46 @@ const Kardex = () => {
           page,
           limit: pageSize
         }),
-        kardexRepository.getReconciliation(skuFilter)
+        kardexRepository.getReconciliation(skuFilter),
+        productRepository.getAll().catch(() => []),
+        kardexRepository.getPage({
+          dateFrom: periodFromIso,
+          page: 0,
+          limit: 5000
+        }).catch(() => ({ rows: [] }))
       ]);
       setRows(pageData.rows || []);
       setTotal(Number(pageData.total || 0));
       setSummary(pageData.summary || { openingBalance: 0, totalIn: 0, totalOut: 0, closingBalance: 0 });
       setReconciliation(reconData || []);
+      setCatalogProducts(prodsData || []);
+      setPeriodKardexRows(periodData.rows || []);
     } catch (err) {
       console.error('Error cargando Kardex:', err);
       showToast(err.message || 'No se pudo cargar el Kardex de inventario.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [skuFilter, typeFilter, referenceFilter, dateFrom, dateTo, page, showToast]);
+  }, [skuFilter, typeFilter, referenceFilter, dateFrom, dateTo, page, repPeriodDays, showToast]);
+
+  const replenishmentReport = useMemo(
+    () =>
+      buildReplenishmentReport(catalogProducts, periodKardexRows, {
+        periodDays: repPeriodDays,
+        leadTimeDays: repLeadTimeDays === '' ? null : Number(repLeadTimeDays),
+        safetyDays: repSafetyDays === '' ? null : Number(repSafetyDays),
+      }),
+    [catalogProducts, periodKardexRows, repPeriodDays, repLeadTimeDays, repSafetyDays]
+  );
+
+  const filteredReplenishmentRows = useMemo(() => {
+    const skuTerm = skuFilter.trim().toLowerCase();
+    return replenishmentReport.rows.filter((r) => {
+      if (repAlertFilter !== 'ALL' && r.alertLevel !== repAlertFilter) return false;
+      if (skuTerm && !r.sku.toLowerCase().includes(skuTerm) && !r.name.toLowerCase().includes(skuTerm)) return false;
+      return true;
+    });
+  }, [replenishmentReport, repAlertFilter, skuFilter]);
 
   useEffect(() => {
     loadKardex();
@@ -287,6 +322,13 @@ const Kardex = () => {
         >
           Conciliación por SKU ({reconciliation.length})
         </button>
+        <button
+          type="button"
+          className={`kardex-tab-btn ${activeTab === 'replenishment' ? 'active' : ''}`}
+          onClick={() => setActiveTab('replenishment')}
+        >
+          Alertas y Reposición ({replenishmentReport.summary.outOfStockCount + replenishmentReport.summary.belowMinCount + replenishmentReport.summary.stockoutRiskCount})
+        </button>
       </div>
 
       {loading ? (
@@ -385,7 +427,7 @@ const Kardex = () => {
             </div>
           </div>
         </>
-      ) : (
+      ) : activeTab === 'reconciliation' ? (
         <div className="kardex-table-wrapper glass-panel">
           <table className="kardex-table">
             <thead>
@@ -429,6 +471,100 @@ const Kardex = () => {
               )}
             </tbody>
           </table>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="kardex-filters glass-panel">
+            <div className="kardex-filter-group">
+              <label htmlFor="rep-period">Período de rotación</label>
+              <select id="rep-period" value={repPeriodDays} onChange={(e) => setRepPeriodDays(Number(e.target.value))}>
+                <option value={30}>Últimos 30 días</option>
+                <option value={60}>Últimos 60 días</option>
+                <option value={90}>Últimos 90 días</option>
+              </select>
+            </div>
+            <div className="kardex-filter-group">
+              <label htmlFor="rep-lead">Plazo entrega (días)</label>
+              <input
+                id="rep-lead"
+                type="number"
+                min="0"
+                max="180"
+                value={repLeadTimeDays}
+                onChange={(e) => setRepLeadTimeDays(e.target.value)}
+                placeholder="Ej. 7"
+              />
+            </div>
+            <div className="kardex-filter-group">
+              <label htmlFor="rep-safety">Seguridad (días)</label>
+              <input
+                id="rep-safety"
+                type="number"
+                min="0"
+                max="90"
+                value={repSafetyDays}
+                onChange={(e) => setRepSafetyDays(e.target.value)}
+                placeholder="Ej. 3"
+              />
+            </div>
+            <div className="kardex-filter-group">
+              <label htmlFor="rep-alert">Nivel de alerta</label>
+              <select id="rep-alert" value={repAlertFilter} onChange={(e) => setRepAlertFilter(e.target.value)}>
+                <option value="ALL">Todas ({replenishmentReport.summary.totalProducts})</option>
+                <option value={ALERT_LEVELS.OUT_OF_STOCK}>Agotado ({replenishmentReport.summary.outOfStockCount})</option>
+                <option value={ALERT_LEVELS.BELOW_MIN}>Bajo mínimo ({replenishmentReport.summary.belowMinCount})</option>
+                <option value={ALERT_LEVELS.STOCKOUT_RISK}>Riesgo quiebre ({replenishmentReport.summary.stockoutRiskCount})</option>
+                <option value={ALERT_LEVELS.OK}>OK</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', padding: '0 4px' }}>
+            Recomendación informativa únicamente: no genera compras ni altera existencias. El stock mostrado ya descuenta reservas activas de apartados.
+          </div>
+
+          <div className="kardex-table-wrapper glass-panel">
+            <table className="kardex-table">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Producto</th>
+                  <th>Alerta</th>
+                  <th>Disponible neto</th>
+                  <th>Mínimo</th>
+                  <th>Ventas netas ({repPeriodDays}d)</th>
+                  <th>Demanda/día</th>
+                  <th>Rotación</th>
+                  <th>Sugerido</th>
+                  <th>Estimación y explicación</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredReplenishmentRows.length === 0 ? (
+                  <tr>
+                    <td colSpan="10" className="empty-state">No hay productos para los filtros de reposición seleccionados.</td>
+                  </tr>
+                ) : (
+                  filteredReplenishmentRows.map((row) => (
+                    <tr key={row.productId}>
+                      <td><strong>{row.sku}</strong></td>
+                      <td>{row.name}</td>
+                      <td><span className="kardex-badge">{row.alertLevel}</span></td>
+                      <td><strong>{row.availableStock}</strong></td>
+                      <td>{row.minStock}</td>
+                      <td>{row.netUnitsSold}</td>
+                      <td>{row.dailyDemand}</td>
+                      <td>{row.rotationRate}x</td>
+                      <td><strong>{row.suggestedQty}</strong></td>
+                      <td className="kardex-reason-cell">
+                        <strong>[{row.estimationStatus}]</strong> {row.explanation}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>
