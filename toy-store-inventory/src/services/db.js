@@ -778,3 +778,17 @@ export const adminAuditRepository = {
   }
 };
 
+// --- 8. SALES & PROFITABILITY METRICS REPOSITORY (ADMIN AAL2 ENFORCED ON SERVER) ---
+export const salesMetricsRepository = {
+  async getProfitabilityMetrics(startDate, endDate) {
+    const pStart = startDate instanceof Date ? startDate.toISOString() : startDate;
+    const pEnd = endDate instanceof Date ? endDate.toISOString() : endDate;
+    const { data, error } = await supabase.rpc('get_sales_profitability_metrics', {
+      p_start: pStart,
+      p_end: pEnd
+    });
+    if (error) throw error;
+    return data || null;
+  }
+};
+
