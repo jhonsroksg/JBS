@@ -196,3 +196,13 @@ describe('Misión 21 — Ventas y Rentabilidad (HNL, America/Tegucigalpa y permi
     assert.match(rb19, /DROP TRIGGER IF EXISTS trg_capture_order_item_costs/);
   });
 });
+
+it('una devolución total con envío no descuenta el envío de otra venta', () => {
+  const result = computeSalesProfitabilityMetrics([
+    {id:'a', status:'Devuelto', subtotal:100, deliveryCost:50, total:150, items:[]},
+    {id:'b', status:'Completado', subtotal:200, deliveryCost:0, total:200, items:[]},
+  ]);
+  assert.equal(result.netSales, 200);
+  assert.equal(result.billedTotal, 200);
+  assert.equal(result.returns, 150);
+});

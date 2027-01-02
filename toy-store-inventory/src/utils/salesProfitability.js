@@ -151,6 +151,7 @@ export function computeSalesProfitabilityMetrics(ordersInPeriod = [], { historic
   let grossSales = 0;
   let discounts = 0;
   let returns = 0;
+  let netSales = 0;
   let shippingTotal = 0;
   let billedTotal = 0;
   let collectedTotal = 0;
@@ -173,6 +174,9 @@ export function computeSalesProfitabilityMetrics(ordersInPeriod = [], { historic
     grossSales = roundMoney(grossSales + fin.subtotal);
     discounts = roundMoney(discounts + fin.couponDiscount + fin.adminDiscount);
     returns = roundMoney(returns + returnedAmt);
+    netSales = roundMoney(netSales + Math.max(0, roundMoney(
+      fin.subtotal - fin.couponDiscount - fin.adminDiscount - returnedAmt
+    )));
     shippingTotal = roundMoney(shippingTotal + fin.deliveryCost);
     billedTotal = roundMoney(billedTotal + orderBilledNet);
 
@@ -206,7 +210,7 @@ export function computeSalesProfitabilityMetrics(ordersInPeriod = [], { historic
   const cancelledAmount = roundMoney(
     cancelledOrders.reduce((acc, o) => acc + resolveOrderFinancials(o).total, 0)
   );
-  const netSales = roundMoney(Math.max(0, grossSales - discounts - returns));
+
   const activeOrdersCount = activeOrders.length;
   const avgTicket = activeOrdersCount > 0 ? roundMoney(billedTotal / activeOrdersCount) : 0;
 

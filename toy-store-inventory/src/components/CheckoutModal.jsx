@@ -19,8 +19,7 @@ import {
   aggregateCartByProductId,
   formatSanitizedCartItems,
   formatHnlCurrency,
-  generateCheckoutIdempotencyKey,
-  buildCartSignature
+  generateCheckoutIdempotencyKey
 } from '../utils/cartCalculations';
 import {
   trackInitiateCheckout,
@@ -45,7 +44,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
 
   const initializedForCurrentOpen = useRef(false);
   const checkoutAttemptKeyRef = useRef(null);
-  const checkoutCartSignatureRef = useRef('');
+  const submittedAttempt = useRef(false);
 
   const [layawayInfo, setLayawayInfo] = useState({ eventName: '', eventDate: '' });
   const [copied, setCopied] = useState(false);
@@ -113,7 +112,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
     setDeliveryMethodId('');
     setIsCartExpandedMobile(false);
     checkoutAttemptKeyRef.current = generateCheckoutIdempotencyKey();
-    checkoutCartSignatureRef.current = buildCartSignature(cart);
+    submittedAttempt.current = false;
 
     if (cart && cart.length > 0) {
       syncCartWithServer({ notifyUser: true });
@@ -277,7 +276,9 @@ const CheckoutModal = ({ isOpen, onClose }) => {
 
     try {
       // Aggregate quantities by product ID for accurate frontend validation
-      const aggregatedCart = aggregateCartByProductId(cart);
+      // Un reintento puede corresponder a una venta que ya agotó las existencias.
+      const aggregatedCart = submittedAttempt.current && !isLayawayMode
+        ? {} : aggregateCartByProductId(cart);
 
       for (const item of Object.values(aggregatedCart)) {
         console.log(`[Frontend Validation] Validating item:`, item.product.name, `ID:`, item.product.id);
@@ -411,11 +412,9 @@ const CheckoutModal = ({ isOpen, onClose }) => {
           ? 'Entregar directamente el día de la fiesta' 
           : (selectedDelivery ? selectedDelivery.name : 'Envío estándar');
 
-        const currentCartSignature = buildCartSignature(cart);
-        if (!checkoutAttemptKeyRef.current || checkoutCartSignatureRef.current !== currentCartSignature) {
-          checkoutAttemptKeyRef.current = generateCheckoutIdempotencyKey();
-          checkoutCartSignatureRef.current = currentCartSignature;
-        }
+        // La clave permanece estable hasta confirmar o cerrar el formulario.
+        // El servidor compara también entrega, comprador, cupón y cantidades.
+        checkoutAttemptKeyRef.current ??= generateCheckoutIdempotencyKey();
 
         const orderData = {
           idempotencyKey: checkoutAttemptKeyRef.current,
@@ -446,7 +445,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
         };
 
         try {
-          // Ya no pasamos order_id_custom ni order_number aquí manualmente, db.js lo inyecta
+          submittedAttempt.current = true;
           const newOrder = await orderRepository.create(orderData, cart);
 
           const finalId =
@@ -518,7 +517,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
             layawayCode: firstLayawayItem ? (firstLayawayItem.layawayCode || firstLayawayItem.layawayId) : null
           });
           checkoutAttemptKeyRef.current = null;
-          checkoutCartSignatureRef.current = '';
+          submittedAttempt.current = false;
           setOrderComplete(true);
           clearCart(false);
         } catch (insertErr) {
@@ -532,7 +531,9 @@ const CheckoutModal = ({ isOpen, onClose }) => {
                                errMsg.toUpperCase().includes('STOCK_INSUFICIENTE') || 
                                errMsg.toLowerCase().includes('stock disponible') ||
                                errMsg.toLowerCase().includes('suficiente stock');
-          if (isStockError) {
+          if (insertErr.code === 'PT409') {
+            friendlyError = 'Este intento ya corresponde a otro pedido. Confírmalo antes de cerrar y comenzar una compra nueva.';
+          } else if (isStockError) {
             let available = null;
             let requested = null;
             const dispMatch = errMsg.match(/disponible:\s*(\d+)/i);
@@ -552,7 +553,7 @@ const CheckoutModal = ({ isOpen, onClose }) => {
           } else if (insertErr.message?.includes('RLS') || insertErr.code === '42501') {
             friendlyError = 'Error de permisos al crear el pedido. Por favor contacta al administrador.';
           } else if (/failed to fetch|network|timeout|load failed|abort/i.test(errMsg)) {
-            friendlyError = 'No se recibió respuesta del servidor. Tus datos siguen guardados y puedes volver a intentar con seguridad sin duplicar tu pedido.';
+            friendlyError = 'No se recibió respuesta del servidor. Reintenta sin cerrar esta ventana ni cambiar los datos del pedido.';
           } else {
             friendlyError = `No se pudo procesar tu pedido: ${errMsg || 'Error desconocido'}. Por favor verifica tus datos o intenta nuevamente.`;
           }

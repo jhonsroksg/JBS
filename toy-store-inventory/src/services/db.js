@@ -297,7 +297,7 @@ export const orderRepository = {
     const itemsToProcess = (cartItems && cartItems.length > 0) ? cartItems : (order.items || []);
     
     // Validación preventiva de stock en base de datos para pedidos normales (sin layaway_id)
-    if (!order.layaway_id && itemsToProcess.length > 0) {
+    if (!order.idempotencyKey && !order.layaway_id && itemsToProcess.length > 0) {
       const productIds = itemsToProcess
         .map(item => item.id || item.product_id || item.productId || item.product?.id)
         .filter(Boolean);
